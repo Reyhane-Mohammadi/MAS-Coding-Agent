@@ -1,0 +1,11 @@
+{
+  "command": [
+    "python",
+    "--version"
+  ],
+  "returncode": 0,
+  "timed_out": false,
+  "duration_sec": 0.012,
+  "stdout": "Python 3.12.0\n",
+  "stderr": ""
+}
