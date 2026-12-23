@@ -21,22 +21,38 @@ def compute_sha256(file_path: Path) -> str:
 def collect_test_files(tests_dir: Path) -> List[Path]:
     if not tests_dir.exists():
         return []
-    return sorted(p for p in tests_dir.rglob("*.py") if p.is_file())
+    return sorted(
+        p
+        for p in tests_dir.rglob("*.py")
+        if p.is_file() and "__pycache__" not in p.parts
+    )
+
+
+def _manifest_key(path: Path, tests_dir: Path) -> str:
+    base = tests_dir.parent if tests_dir.name == "tests" else tests_dir
+    try:
+        rel = path.resolve().relative_to(base.resolve())
+    except ValueError:
+        rel = path
+    return rel.as_posix()
 
 
 def save_test_baseline(tests_dir: Path, manifest_path: Path) -> Dict[str, str]:
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     hashes = {
-        str(path.as_posix()): compute_sha256(path)
+        _manifest_key(path, tests_dir): compute_sha256(path)
         for path in collect_test_files(tests_dir)
     }
-    manifest_path.write_text(json.dumps(hashes, indent=2, sort_keys=True), encoding="utf-8")
+    manifest_path.write_text(
+        json.dumps(hashes, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
     return hashes
 
 
 def verify_test_baseline(tests_dir: Path, manifest_path: Path) -> Dict[str, str]:
     current = {
-        str(path.as_posix()): compute_sha256(path)
+        _manifest_key(path, tests_dir): compute_sha256(path)
         for path in collect_test_files(tests_dir)
     }
     if not manifest_path.exists():
