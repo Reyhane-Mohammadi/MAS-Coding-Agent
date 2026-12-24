@@ -56,7 +56,9 @@ def verify_test_baseline(tests_dir: Path, manifest_path: Path) -> Dict[str, str]
         for path in collect_test_files(tests_dir)
     }
     if not manifest_path.exists():
-        return current
+        raise IntegrityError(
+            f"Missing test integrity manifest: {manifest_path}. Refusing to proceed."
+        )
 
     expected: Dict[str, str] = json.loads(manifest_path.read_text(encoding="utf-8"))
     if current != expected:

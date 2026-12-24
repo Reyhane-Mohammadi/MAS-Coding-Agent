@@ -23,6 +23,14 @@ class RunResult:
     log_path: Path
 
 
+def _coerce_stream_text(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
 def run_command_sandboxed(
     args: List[str],
     cwd: Path,
@@ -53,8 +61,8 @@ def run_command_sandboxed(
     except subprocess.TimeoutExpired as exc:
         timed_out = True
         returncode = 124
-        stdout = exc.stdout or ""
-        stderr = (exc.stderr or "") + f"\n[TIMEOUT] Exceeded {timeout_sec}s"
+        stdout = _coerce_stream_text(exc.stdout)
+        stderr = _coerce_stream_text(exc.stderr) + f"\n[TIMEOUT] Exceeded {timeout_sec}s"
 
     duration = round(time.perf_counter() - started, 3)
     ts = int(time.time())

@@ -13,6 +13,8 @@ from agent.guard import ensure_path_within, verify_test_baseline
 from agent.prompts import CODER_SYSTEM_PROMPT, VERIFIER_SYSTEM_PROMPT, build_coder_user_prompt
 from agent.runner import verify_detect_module
 
+DEFAULT_MODEL = "qwen/qwen3.8-27b"
+
 
 @dataclass
 class AgentRunSummary:
@@ -25,9 +27,23 @@ class AgentRunSummary:
 
 def _strip_code_fences(raw: str) -> str:
     cleaned = raw.strip()
-    cleaned = re.sub(r"^```(?:python)?\s*", "", cleaned)
+    cleaned = re.sub(r"^```(?:python|json)?\s*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s*```$", "", cleaned)
-    return cleaned.strip() + "\n"
+    return cleaned.strip()
+
+
+def _parse_verdict_json(raw: str) -> dict:
+    cleaned = _strip_code_fences(raw)
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+        if not match:
+            raise
+        data = json.loads(match.group(0))
+    if not isinstance(data, dict):
+        raise ValueError("Verifier verdict must be a JSON object.")
+    return data
 
 
 def _call_groq(client: Groq, model: str, system_prompt: str, user_prompt: str) -> str:
@@ -48,8 +64,9 @@ def run_coding_loop(
     max_retries: int = 3,
     timeout_sec: int = 120,
 ) -> AgentRunSummary:
-    api_key = os.getenv("LLM_API_KEY", "").strip()
-    model = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile").strip()
+    api_key = (os.getenv("LLM_API_KEY") or "").strip()
+    model = (os.getenv("LLM_MODEL") or "").strip() or DEFAULT_MODEL
+
     if not api_key:
         raise RuntimeError("LLM_API_KEY is missing in environment/.env")
 
@@ -70,7 +87,7 @@ def run_coding_loop(
 
         coder_prompt = build_coder_user_prompt(instruction, previous_error=previous_error)
         raw_code = _call_groq(client, model, CODER_SYSTEM_PROMPT, coder_prompt)
-        code_text = _strip_code_fences(raw_code)
+        code_text = _strip_code_fences(raw_code) + "\n"
         detect_path.write_text(code_text, encoding="utf-8")
 
         verify_test_baseline(tests_dir, manifest_path)
@@ -88,8 +105,7 @@ def run_coding_loop(
                 ensure_ascii=False,
             )
             verdict_raw = _call_groq(client, model, VERIFIER_SYSTEM_PROMPT, verifier_input)
-            verdict_clean = _strip_code_fences(verdict_raw)
-            verdict = json.loads(verdict_clean)
+            verdict = _parse_verdict_json(verdict_raw)
 
             if verdict.get("passed") is True:
                 verify_test_baseline(tests_dir, manifest_path)
