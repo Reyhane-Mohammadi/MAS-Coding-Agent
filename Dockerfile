@@ -1,0 +1,23 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
+    libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision \
+    && pip install --no-cache-dir -r requirements.txt
+
+COPY agent ./agent
+COPY tests ./tests
+COPY workspace ./workspace
+COPY artifacts/test_hashes.json ./artifacts/test_hashes.json
+COPY .env.example ./
+
+CMD ["python", "-m", "agent.cli", "--max-retries", "3", "--timeout", "120"]
