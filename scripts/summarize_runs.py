@@ -9,6 +9,17 @@ LAST_REPORT = ROOT / "artifacts" / "last_run_report.md"
 OUT_PATH = ROOT / "results" / "summary.md"
 
 
+def _format_status(data: dict) -> str:
+    if data.get("timed_out") is True:
+        return "timeout"
+    rc = data.get("returncode")
+    if rc == 0:
+        return "pass"
+    if rc is not None:
+        return f"fail (rc={rc})"
+    return str(data.get("status") or data.get("verdict") or "unknown")
+
+
 def main() -> None:
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     rows: list[str] = []
@@ -20,10 +31,14 @@ def main() -> None:
                     data = json.loads(path.read_text(encoding="utf-8"))
                 except Exception:
                     continue
-                status = data.get("status") or data.get("verdict") or "unknown"
-                retries = data.get("retries", data.get("attempt", "-"))
-                elapsed = data.get("elapsed_sec", data.get("duration_sec", "-"))
-                rows.append(f"| `{path.name}` | {status} | {retries} | {elapsed} |")
+                status = _format_status(data)
+                timed_out = data.get("timed_out", "-")
+                elapsed = data.get("duration_sec", data.get("elapsed_sec", "-"))
+                if isinstance(elapsed, (int, float)):
+                    elapsed_str = f"{elapsed:.3f}"
+                else:
+                    elapsed_str = str(elapsed)
+                rows.append(f"| `{path.name}` | {status} | {timed_out} | {elapsed_str} |")
 
     lines = [
         "# Execution Summary",
@@ -35,7 +50,7 @@ def main() -> None:
 
     if rows:
         lines.extend([
-            "| Run Log | Status | Retries | Elapsed (s) |",
+            "| Run Log | Status | Timed Out | Duration (s) |",
             "| :--- | :--- | :--- | :--- |",
             *rows,
         ])
