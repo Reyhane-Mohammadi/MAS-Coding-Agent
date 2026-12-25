@@ -1,28 +1,24 @@
-```markdown
-# MAS-Coding-Agent
+# Multi-Agent Coding Agent (`MAS-Coding-Agent`)
 
-An autonomous multi-agent coding pipeline built for the **Multi-Agent Systems** course project (IASBS, Fall 1405).  
-Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by deterministic schema validation, SHA-256 test-integrity checks, sandboxed execution, and Markdown run reports.
-
-The core agent implementation, integrity guards, and contract tests were originally developed for the course submission; containerized CPU-only execution via Docker (`feat/docker-sandbox`) was subsequently added to support reproducible sandboxed testing without downloading multi-gigabyte CUDA/NVIDIA packages.
+An autonomous multi-agent coding and verification pipeline developed for the **Multi-Agent Systems** course project (**IASBS**, Fall 1405, Dr. Afsharchi). Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by Pydantic schema validation, SHA-256 test-integrity checks, subprocess execution logs, and containerized Docker support on the `feat/docker-sandbox` branch.
 
 ---
 
-## Key Architecture
+## Architecture & Core Modules
 
-The project uses **centralized orchestration** rather than peer-to-peer agent messaging:
+The system uses **centralized orchestration** across a bounded **Coder → Execute/Validate → Verifier** feedback loop:
 
-- **CLI (`agent/cli.py`)**: Parses arguments (`--instruction`, `--max-retries`, `--timeout`), loads `.env`, runs the loop, writes `artifacts/last_run_report.md`, and returns exit codes.
-- **Orchestrator (`agent/loop.py`)**: Runs the bounded Coder → Execute/Validate → Verifier feedback loop, strips code fences, parses verifier JSON verdicts, and falls back to `DEFAULT_MODEL` (`qwen/qwen3.8-27b`) when `LLM_MODEL` is unset or empty.
-- **Roles & Prompts (`agent/roles.py`, `agent/prompts.py`)**: Defines `CODER_ROLE` and `VERIFIER_ROLE` metadata and system/user prompts.
-- **Sandboxed Runner (`agent/runner.py`)**: Executes `detect(image_path)` in a subprocess with timeout handling (`124`), safe stream coercion (`_coerce_stream_text`), and JSON logs under `artifacts/runs/`.
-- **Schema Guard (`agent/schema.py`)**: Validates output items with Pydantic (`label`, `confidence`, `box` in `[x1, y1, x2, y2]`).
-- **Integrity Guard (`agent/guard.py`)**: Computes SHA-256 hashes of `tests/*.py`, enforces path boundaries (`ensure_path_within`), and fails closed when `artifacts/test_hashes.json` is missing.
-- **Reporter (`agent/reporter.py`)**: Builds and saves `artifacts/last_run_report.md`.
+* **`agent/cli.py`**: Parses CLI arguments (`--instruction`, `--max-retries`, `--timeout`), loads `.env`, runs the orchestration loop, writes `artifacts/last_run_report.md`, and returns exit codes.
+* **`agent/loop.py`**: Coordinates retries, strips code fences from generated outputs, parses verifier JSON verdicts, and falls back to `DEFAULT_MODEL` (`qwen/qwen3.8-27b`) when `LLM_MODEL` is unset or empty.
+* **`agent/roles.py` & `agent/prompts.py`**: Defines `CODER_ROLE` and `VERIFIER_ROLE` metadata and prompt templates.
+* **`agent/runner.py`**: Executes `detect(image_path)` in a subprocess with timeout handling (`124`), safe stream coercion (`_coerce_stream_text`), and structured run logs under `artifacts/runs/`.
+* **`agent/schema.py`**: Validates detection items with Pydantic (`label`, `confidence`, and `box` as `[x1, y1, x2, y2]`).
+* **`agent/guard.py`**: Enforces path boundaries (`ensure_path_within`) and checks `tests/*.py` against `artifacts/test_hashes.json` (failing closed if missing).
+* **`agent/reporter.py`**: Builds and saves `artifacts/last_run_report.md`.
 
 ---
 
-## Project Structure
+## Repository Structure
 
 ```text
 MAS-Coding-Agent/
@@ -36,23 +32,23 @@ MAS-Coding-Agent/
 │   ├── runner.py
 │   └── schema.py
 ├── artifacts/
+│   ├── runs/
 │   ├── last_run_report.md
-│   ├── test_hashes.json
-│   └── runs/
+│   └── test_hashes.json
 ├── docs/
 ├── tests/
 │   └── test_detect_contract.py
 ├── workspace/
+│   ├── images/
 │   ├── detect.py
-│   └── images/
-│       └── street.jpg
+│   └── yolov8n.pt
 ├── .dockerignore
 ├── .env.example
 ├── .gitignore
 ├── Dockerfile
 ├── docker-compose.yml
-├── requirements.txt
-└── README.md
+├── README.md
+└── requirements.txt
 
 ```
 
@@ -60,47 +56,10 @@ MAS-Coding-Agent/
 
 ## Setup & Configuration
 
-### Docker Sandbox (`feat/docker-sandbox`)
+### 1. Environment Variables
 
-1. Ensure Docker Desktop (with WSL2 on Windows) is running and you are on the `feat/docker-sandbox` branch.
-2. Build the CPU-only image (`Dockerfile` installs CPU `torch` and `torchvision` before `requirements.txt` to avoid CUDA wheel bloat):
-```bash
-docker compose build
+Copy `.env.example` to `.env` and configure your credentials and execution limits:
 
-```
-
-
-3. Run the contract test suite inside the container:
-```bash
-docker compose run --rm coding-agent python -m pytest -v
-
-```
-
-
-
-### Local Virtual Environment
-
-1. **Create and activate a virtual environment** (Python 3.12 recommended):
-```bash
-python -m venv .venv
-# Windows (PowerShell / CMD)
-.venv\Scripts\activate
-# Linux / macOS
-source .venv/bin/activate
-
-```
-
-
-2. **Install dependencies**:
-```bash
-pip install -r requirements.txt
-
-```
-
-
-If `pip` resolves CUDA wheels on your machine, install CPU `torch` and `torchvision` from `https://download.pytorch.org/whl/cpu` first.
-3. **Configure environment variables**:
-Copy `.env.example` to `.env` and set your credentials (Groq communication uses the official HTTPS client; no manual SSL certificate generation is required):
 ```env
 LLM_PROVIDER=groq
 LLM_MODEL=qwen/qwen3.8-27b
@@ -110,57 +69,60 @@ MAX_RETRIES=3
 
 ```
 
+### 2. Local Python Setup
 
+```bash
+python -m venv .venv
+# Windows (PowerShell / CMD)
+.venv\Scripts\activate
+# Linux / macOS
+source .venv/bin/activate
+
+pip install -r requirements.txt
+
+```
+
+### 3. Docker Desktop & WSL2 (Windows)
+
+Containerized support is prepared on `feat/docker-sandbox` using WSL2 and Docker Desktop (verified with Docker `29.10.2` and Docker Compose `v5.8.1`):
+
+1. Install and enable WSL2 (`wsl --install`), then reboot if prompted.
+2. Install **Docker Desktop** with the WSL2 backend enabled.
+3. Verify the CLI:
+
+```powershell
+docker --version
+docker compose version
+
+```
 
 ---
 
 ## Usage
 
-### Run the Coding Agent
+### Containerized Execution (Docker Compose)
 
-```bash
-python -m agent.cli --max-retries 3 --timeout 120
+```powershell
+git checkout feat/docker-sandbox
+docker compose build
+docker compose run --rm coding-agent python -m pytest -v
+docker compose up
 
 ```
 
-### Run Tests (Host)
+### Local Execution
 
 ```bash
 python -m pytest -v
-
-```
-
-### Run Tests (Docker Sandbox)
-
-```bash
-docker compose run --rm coding-agent python -m pytest -v
+python -m agent.cli --max-retries 3 --timeout 120
 
 ```
 
 ---
 
-## Verification & Hardening Notes
+## Verification, Hardening & Security Boundaries
 
-* **Contract test**: `tests/test_detect_contract.py::test_detect_contract_on_street_image` passes both locally and inside the container (`python -m pytest -v`). `workspace/images/street.jpg` is strictly a contract fixture for validating `label`, `confidence`, and `box` schema—not a model-accuracy benchmark. Test files must remain unmodified.
-* **Audit hardening (`fix/audit-hardening`, merged into `main`)**:
-* Safer verifier JSON parsing and fence handling (`agent/loop.py`)
-* Fail-closed integrity check when `test_hashes.json` is missing (`agent/guard.py`)
-* Fallback to `qwen/qwen3.8-27b` on empty/missing `LLM_MODEL` (`agent/loop.py`)
-* Safe `bytes`/stream decoding on `TimeoutExpired` (`agent/runner.py`)
-* Test execution instructions in `README.md`
-
-
-* **Docker sandbox (`feat/docker-sandbox`)**:
-* Added `Dockerfile`, `docker-compose.yml`, `.dockerignore`, and `requirements.txt` with CPU-only PyTorch installation.
-* Verified clean Git tracking so `.env`, raw model weights (`*.pt`), caches, and local submission files remain excluded.
-
-
-
-### Known Security Boundaries
-
-* Subprocess execution and full sandbox enforcement on every agent step still require care around **manifest rewriting with fresh hashes**, **environment-variable scrubbing for `LLM_API_KEY` in `runner.py`**, and **in-memory baseline hash verification**.
-* Never commit `.env`, API keys, raw model weights (`*.pt`), or local `.docx` submissions. Rotate keys if exposed in logs or screenshots.
-
-```
-
-```
+* **Contract tests**: `tests/test_detect_contract.py` verifies the `detect(image_path)` contract via `pytest`.
+* **Hardening notes**: Safer verifier JSON/fence parsing (`agent/loop.py`), fail-closed `test_hashes.json` verification (`agent/guard.py`), fallback model handling, and safe stream decoding on timeout (`agent/runner.py`).
+* **Repository hygiene**: Keep `.env`, API keys, report deliverables (such as `ReyhaneMohammadi-14044112-Agent.docx`), and duplicate weight files out of versioned commits; `.dockerignore` prevents bundling them into container images.
+* **Open sandbox limits**: Confirm whether `LLM_API_KEY` is excluded from untrusted child environments and whether manifest tampering is checked against an in-memory baseline before claiming full isolation.
