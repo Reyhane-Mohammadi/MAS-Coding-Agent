@@ -1,8 +1,9 @@
+```markdown
 # MAS-Coding-Agent
 
 Evidence-Gated Multi-Agent Pipeline for Autonomous Code Generation, Validation, and Repair
 
-An autonomous multi-agent coding and verification system that generates and iteratively validates `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection. Rather than trusting a language model's self-assessment, the pipeline enforces Pydantic schema contracts, fail-closed SHA-256 test-integrity checks, isolated subprocess execution logs, and containerized Docker sandbox support (merged into `main` via PR #2 from `feat/docker-sandbox`).
+An autonomous multi-agent coding and verification system that generates and iteratively validates `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection. Rather than trusting a language model's self-assessment, the pipeline enforces Pydantic schema contracts, fail-closed SHA-256 test-integrity checks, isolated subprocess execution logs, containerized Docker sandbox support (merged into `main` via PR #2 from `feat/docker-sandbox`), and automated run-log summarization.
 
 ---
 
@@ -12,12 +13,12 @@ An autonomous multi-agent coding and verification system that generates and iter
 
 ## Key Objectives
 
-* Autonomous Python code generation and iterative repair for `workspace/detect.py`
-* Evidence-gated acceptance backed by contract tests and subprocess exit/timeout signals
-* Strict output schema enforcement via Pydantic (`label`, `confidence`, and `[x1, y1, x2, y2]` bounding boxes)
-* Tamper-evident reference test protection using SHA-256 manifests and fail-closed guards
-* Reproducible containerized execution via Docker and Docker Compose
-* End-to-end traceability through run logs under `artifacts/runs/` and `artifacts/last_run_report.md`
+- Autonomous Python code generation and iterative repair for `workspace/detect.py`
+- Evidence-gated acceptance backed by contract tests and subprocess exit/timeout signals
+- Strict output schema enforcement via Pydantic (`label`, `confidence`, and `[x1, y1, x2, y2]` bounding boxes)
+- Tamper-evident reference test protection using SHA-256 manifests and fail-closed guards
+- Reproducible containerized execution via Docker and Docker Compose
+- End-to-end traceability through run logs under `artifacts/runs/`, `artifacts/last_run_report.md`, and `results/summary.md`
 
 ---
 
@@ -38,6 +39,8 @@ flowchart TD
         E
         F
     end
+    E --> J[Run Summarizer<br/>scripts/summarize_runs.py]
+    J --> K[Summary Table<br/>results/summary.md]
 
 ```
 
@@ -52,6 +55,7 @@ flowchart TD
 | **Schema Validator (`agent/schema.py`)** | Validates detection records using Pydantic models (`label`, `confidence`, and `box` coordinates). |
 | **Integrity Guard (`agent/guard.py`)** | Enforces workspace path boundaries (`ensure_path_within`) and verifies `tests/*.py` against `artifacts/test_hashes.json` with fail-closed behavior. |
 | **Reporter (`agent/reporter.py`)** | Compiles execution summaries and writes `artifacts/last_run_report.md`. |
+| **Run Summarizer (`scripts/summarize_runs.py`)** | Aggregates JSON run logs under `artifacts/runs/` (mapping return codes, timeouts, and durations) into `results/summary.md`. |
 
 ---
 
@@ -83,8 +87,16 @@ MAS-Coding-Agent/
 │   ├── last_run_report.md
 │   └── test_hashes.json
 ├── docs/
+├── results/
+│   └── summary.md
+├── scripts/
+│   └── summarize_runs.py
 ├── tests/
-│   └── test_detect_contract.py
+│   ├── test_detect_contract.py
+│   ├── test_guard_integrity.py
+│   ├── test_loop_helpers.py
+│   ├── test_runner_streams.py
+│   └── test_schema_validation.py
 ├── workspace/
 │   ├── images/
 │   ├── detect.py
@@ -156,6 +168,7 @@ docker compose up
 
 ```bash
 python -m pytest -v
+python scripts/summarize_runs.py
 python -m agent.cli --max-retries 3 --timeout 120
 
 ```
@@ -164,7 +177,15 @@ python -m agent.cli --max-retries 3 --timeout 120
 
 ## Verification & Hardening
 
-* **Contract Testing:** `tests/test_detect_contract.py` validates the `detect(image_path)` interface and output structure via `pytest`.
+* **Unit & Contract Test Suite (`pytest -v`):** **13 passed, 1 warning in 3.15s** on Python `3.12.0` (`pytest 9.2.0`), covering:
+* `tests/test_detect_contract.py`: `detect(image_path)` interface and output contract on reference street imagery.
+* `tests/test_guard_integrity.py`: path-traversal blocking (`ensure_path_within`) and fail-closed behavior when test hashes are missing.
+* `tests/test_runner_streams.py`: safe stream text coercion for `bytes` and `None` inputs.
+* `tests/test_schema_validation.py`: valid detection payloads and rejection of out-of-range confidence scores or invalid bounding box lengths.
+* `tests/test_loop_helpers.py`: offline checks for prompts, `DEFAULT_MODEL`, `AgentRunSummary`, `build_coder_user_prompt`, `run_coding_loop` signature/defaults, and blocking live Groq calls without API keys.
+
+
+* **Run Log Summarization:** `scripts/summarize_runs.py` consolidates recorded JSON runs in `artifacts/runs/` into `results/summary.md` (4 recorded runs: `0.012s`, `10.331s`, `2.949s`, and `3.118s`, all `pass` with no timeouts).
 * **Resilient Parsing & Fallbacks:** Defensive fence stripping, verifier JSON parsing, model fallback handling, and safe stream decoding on timeout.
 * **Fail-Closed Guards:** Missing or mismatched `artifacts/test_hashes.json` entries block acceptance rather than degrading silently.
 * **Repository Hygiene:** `.env`, secrets, local report deliverables, and duplicate weight artifacts are excluded from versioned commits and `.dockerignore` bundles.
@@ -173,17 +194,19 @@ python -m agent.cli --max-retries 3 --timeout 120
 
 ## Discussion
 
-Separating generation from schema validation, hash-checked test integrity, and structured run logging reduces silent regressions in LLM-assisted coding workflows. At the same time, multi-step verification and containerized execution add latency and orchestration overhead compared to single-shot generation, making the pipeline best suited for contract-critical tasks where auditability matters more than raw speed.
+Separating generation from schema validation, hash-checked test integrity, offline contract testing, and structured run summarization reduces silent regressions in LLM-assisted coding workflows. At the same time, multi-step verification and containerized execution add latency and orchestration overhead compared to single-shot generation, making the pipeline best suited for contract-critical tasks where auditability matters more than raw speed.
 
 ## Limitations
 
-* Contract tests verify structural and behavioral expectations on reference inputs rather than exhaustive real-world lighting or occlusion coverage.
+* Unit and contract tests run offline without live external API integration, verifying structural and behavioral expectations on reference inputs rather than exhaustive real-world lighting or occlusion coverage.
 * Subprocess environment filtering for sensitive variables (such as `LLM_API_KEY`) and in-memory manifest baselines should be hardened further before adversarial multi-tenant deployment.
 * Execution latency depends on external API availability, rate limits, and CPU/GPU inference hardware.
 * Dependency ecosystems may emit upstream deprecation warnings (for example, `anyio` under newer `pytest` releases) without invalidating contract checks.
 
 ## Project Status
 
-Core multi-agent orchestration, Pydantic schema validation, SHA-256 test-integrity guarding, execution logging, contract verification, and Docker Compose integration are merged into `main`.
+Core multi-agent orchestration, Pydantic schema validation, SHA-256 test-integrity guarding, execution logging, run-log summarization (`results/summary.md`), the 13-test `pytest` suite, and Docker Compose integration are merged into `main`.
 
----
+```
+
+```
