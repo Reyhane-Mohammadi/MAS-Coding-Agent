@@ -1,37 +1,67 @@
-# Multi-Agent Coding Agent (`MAS-Coding-Agent`)
+# MAS-Coding-Agent
 
-An autonomous multi-agent coding and verification pipeline developed for the **Multi-Agent Systems** course project (**IASBS**, Fall 1405, Dr. Afsharchi). Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by Pydantic schema validation, SHA-256 test-integrity checks, subprocess execution logs, and containerized Docker support—now merged into `main` from `feat/docker-sandbox` (PR #2).
+Evidence-Gated Multi-Agent Pipeline for Autonomous Code Generation, Validation, and Repair
+
+An autonomous multi-agent coding and verification system that generates and iteratively validates `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection. Rather than trusting a language model's self-assessment, the pipeline enforces Pydantic schema contracts, fail-closed SHA-256 test-integrity checks, isolated subprocess execution logs, and containerized Docker sandbox support (merged into `main` via PR #2 from `feat/docker-sandbox`).
 
 ---
 
-## Architecture & Core Modules
+## Overview
+
+`MAS-Coding-Agent` coordinates specialized roles around a bounded **Coder -> Execute/Validate -> Verifier** feedback loop. Given a natural-language instruction, the system synthesizes or repairs detection code, executes it under controlled boundaries, verifies output schemas and reference tests, and records structured artifacts for every run.
+
+## Key Objectives
+
+* Autonomous Python code generation and iterative repair for `workspace/detect.py`
+* Evidence-gated acceptance backed by contract tests and subprocess exit/timeout signals
+* Strict output schema enforcement via Pydantic (`label`, `confidence`, and `[x1, y1, x2, y2]` bounding boxes)
+* Tamper-evident reference test protection using SHA-256 manifests and fail-closed guards
+* Reproducible containerized execution via Docker and Docker Compose
+* End-to-end traceability through run logs under `artifacts/runs/` and `artifacts/last_run_report.md`
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart TD
-    A[User Instruction / CLI] --> B[Orchestrator - agent/loop.py]
-    B --> C[Coder Agent - Generates workspace/detect.py]
-    C --> D[Runner - agent/runner.py<br/>Subprocess & Timeout 124s]
-    D --> E[Guard - agent/guard.py<br/>SHA-256 & Fail-Closed]
-    E --> F[Pydantic Schema - agent/schema.py]
-    F --> G[Verifier Agent<br/>JSON Verdict]
-    G -->|Pass| H[Final Report & Artifacts<br/>artifacts/last_run_report.md]
-    G -->|Fail & Retries Left| B
-    subgraph Docker Sandbox
-        D
+    A[Instruction / CLI] --> B[Orchestrator<br/>agent/loop.py]
+    B --> C[Coder Role<br/>agent/roles.py & prompts.py]
+    C --> D[Workspace Target<br/>workspace/detect.py]
+    D --> E[Subprocess Runner<br/>agent/runner.py]
+    E --> F[Integrity Guard<br/>agent/guard.py]
+    F --> G[Schema Validator<br/>agent/schema.py]
+    G --> H[Verifier Role<br/>JSON Verdict]
+    H -->|Pass| I[Artifacts & Report<br/>artifacts/last_run_report.md]
+    H -->|Fail & Retries Left| B
+    subgraph Sandbox
         E
+        F
     end
 
 ```
 
-The system uses **centralized orchestration** across a bounded **Coder -> Execute/Validate -> Verifier** feedback loop:
+### Core Components
 
-* **`agent/cli.py`**: Parses CLI arguments (`--instruction`, `--max-retries`, `--timeout`), loads `.env`, runs the orchestration loop, writes `artifacts/last_run_report.md`, and returns exit codes.
-* **`agent/loop.py`**: Coordinates retries, strips code fences from generated outputs, parses verifier JSON verdicts, and falls back to `DEFAULT_MODEL` (`qwen/qwen3.8-27b`) when `LLM_MODEL` is unset or empty.
-* **`agent/roles.py` & `agent/prompts.py`**: Defines `CODER_ROLE` and `VERIFIER_ROLE` metadata and prompt templates.
-* **`agent/runner.py`**: Executes `detect(image_path)` in a subprocess with timeout handling (`124`), safe stream coercion (`_coerce_stream_text`), and structured run logs under `artifacts/runs/`.
-* **`agent/schema.py`**: Validates detection items with Pydantic (`label`, `confidence`, and `box` as `[x1, y1, x2, y2]`).
-* **`agent/guard.py`**: Enforces path boundaries (`ensure_path_within`) and checks `tests/*.py` against `artifacts/test_hashes.json` (failing closed if missing).
-* **`agent/reporter.py`**: Builds and saves `artifacts/last_run_report.md`.
+| Component | Responsibility |
+| --- | --- |
+| **CLI Entrypoint (`agent/cli.py`)** | Parses `--instruction`, `--max-retries`, and `--timeout`, loads `.env`, invokes the orchestration loop, writes `artifacts/last_run_report.md`, and returns exit codes. |
+| **Orchestrator (`agent/loop.py`)** | Manages bounded retry cycles, strips markdown code fences from model outputs, parses verifier JSON verdicts, and falls back to `DEFAULT_MODEL` (`qwen/qwen3.8-27b`) when `LLM_MODEL` is unset. |
+| **Roles & Prompts (`agent/roles.py`, `agent/prompts.py`)** | Separates `CODER_ROLE` and `VERIFIER_ROLE` responsibilities and structured prompt templates. |
+| **Subprocess Runner (`agent/runner.py`)** | Executes `detect(image_path)` in a child process with timeout handling (`124`), safe stream coercion (`_coerce_stream_text`), and run logs under `artifacts/runs/`. |
+| **Schema Validator (`agent/schema.py`)** | Validates detection records using Pydantic models (`label`, `confidence`, and `box` coordinates). |
+| **Integrity Guard (`agent/guard.py`)** | Enforces workspace path boundaries (`ensure_path_within`) and verifies `tests/*.py` against `artifacts/test_hashes.json` with fail-closed behavior. |
+| **Reporter (`agent/reporter.py`)** | Compiles execution summaries and writes `artifacts/last_run_report.md`. |
+
+---
+
+## Technologies
+
+* **Language & Runtime:** Python `3.12`
+* **LLM Integration:** Groq API (`qwen/qwen3.8-27b` default fallback)
+* **Vision & Validation:** Ultralytics YOLO (`workspace/yolov8n.pt`), Pydantic
+* **Testing & Integrity:** `pytest`, SHA-256 manifests, JSON
+* **Containerization & VCS:** Docker, Docker Compose, Git, GitHub
 
 ---
 
@@ -71,11 +101,11 @@ MAS-Coding-Agent/
 
 ---
 
-## Setup & Configuration
+## Installation & Setup
 
-### 1. Environment Variables
+### 1. Environment Configuration
 
-Copy `.env.example` to `.env` and configure your credentials and execution limits:
+Copy `.env.example` to `.env` and populate your provider credentials and limits:
 
 ```env
 LLM_PROVIDER=groq
@@ -86,7 +116,7 @@ MAX_RETRIES=3
 
 ```
 
-### 2. Local Python Setup
+### 2. Local Python Environment
 
 ```bash
 python -m venv .venv
@@ -99,13 +129,9 @@ pip install -r requirements.txt
 
 ```
 
-### 3. Docker Desktop & WSL2 (Windows)
+### 3. Docker Desktop & WSL2
 
-Containerized support was developed on `feat/docker-sandbox` and merged into `main` using WSL2 and Docker Desktop (verified with Docker `29.10.2` and Docker Compose `v5.8.1`):
-
-1. Install and enable WSL2 (`wsl --install`), then reboot if prompted.
-2. Install **Docker Desktop** with the WSL2 backend enabled.
-3. Verify the CLI:
+Containerized execution was integrated via `feat/docker-sandbox` (PR #2) and merged into `main` (verified with Docker `29.10.2` and Docker Compose `v5.8.1`):
 
 ```powershell
 docker --version
@@ -136,10 +162,28 @@ python -m agent.cli --max-retries 3 --timeout 120
 
 ---
 
-## Verification, Hardening & Security Boundaries
+## Verification & Hardening
 
-* **Contract tests**: `tests/test_detect_contract.py` verifies the `detect(image_path)` contract via `pytest` (verified passing on `main` with Python `3.12.0` and `pytest 9.2.0`).
-* **Hardening notes**: Safer verifier JSON/fence parsing (`agent/loop.py`), fail-closed `test_hashes.json` verification (`agent/guard.py`), fallback model handling, and safe stream decoding on timeout (`agent/runner.py`).
-* **Repository hygiene**: Keep `.env`, API keys, report deliverables (such as `ReyhaneMohammadi-14044112-Agent.docx`), and duplicate weight files out of versioned commits; `.dockerignore` prevents bundling them into container images.
-* **Open sandbox limits**: Confirm whether `LLM_API_KEY` is excluded from untrusted child environments and whether manifest tampering is checked against an in-memory baseline before claiming full isolation.
+* **Contract Testing:** `tests/test_detect_contract.py` validates the `detect(image_path)` interface and output structure via `pytest`.
+* **Resilient Parsing & Fallbacks:** Defensive fence stripping, verifier JSON parsing, model fallback handling, and safe stream decoding on timeout.
+* **Fail-Closed Guards:** Missing or mismatched `artifacts/test_hashes.json` entries block acceptance rather than degrading silently.
+* **Repository Hygiene:** `.env`, secrets, local report deliverables, and duplicate weight artifacts are excluded from versioned commits and `.dockerignore` bundles.
 
+---
+
+## Discussion
+
+Separating generation from schema validation, hash-checked test integrity, and structured run logging reduces silent regressions in LLM-assisted coding workflows. At the same time, multi-step verification and containerized execution add latency and orchestration overhead compared to single-shot generation, making the pipeline best suited for contract-critical tasks where auditability matters more than raw speed.
+
+## Limitations
+
+* Contract tests verify structural and behavioral expectations on reference inputs rather than exhaustive real-world lighting or occlusion coverage.
+* Subprocess environment filtering for sensitive variables (such as `LLM_API_KEY`) and in-memory manifest baselines should be hardened further before adversarial multi-tenant deployment.
+* Execution latency depends on external API availability, rate limits, and CPU/GPU inference hardware.
+* Dependency ecosystems may emit upstream deprecation warnings (for example, `anyio` under newer `pytest` releases) without invalidating contract checks.
+
+## Project Status
+
+Core multi-agent orchestration, Pydantic schema validation, SHA-256 test-integrity guarding, execution logging, contract verification, and Docker Compose integration are merged into `main`.
+
+---
