@@ -1,5 +1,3 @@
-متأسفانه من دسترسی مستقیم به فایل‌های محلی روی سیستم تو یا مخزن گیت‌هاب ندارم که خودکار `README.md` را ویرایش کنم؛ ولی می‌توانی همین متن آماده را یک‌جا کپی کنی و کل محتوای `README.md` را در VS Code عوض کنی تا بدون هیچ علامت اشتباهی درست شود:
-
 # Multi-Agent Coding Agent (`MAS-Coding-Agent`)
 
 An autonomous multi-agent coding and verification pipeline developed for the **Multi-Agent Systems** course project (**IASBS**, Fall 1405, Dr. Afsharchi). Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by Pydantic schema validation, SHA-256 test-integrity checks, subprocess execution logs, and containerized Docker support—now merged into `main` from `feat/docker-sandbox` (PR #2).
