@@ -1,6 +1,6 @@
-# Multi-Agent Coding Agent (`MAS-Coding-Agent`)
+# Multi-Agent Coding Agent 
 
-An autonomous multi-agent coding and verification pipeline developed for the **Multi-Agent Systems** course project (**IASBS**, Fall 1405, Dr. Afsharchi). Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by Pydantic schema validation, SHA-256 test-integrity checks, subprocess execution logs, and containerized Docker support—now merged into `main` from `feat/docker-sandbox` (PR #2).
+An autonomous multi-agent coding and verification pipeline developed project. Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by Pydantic schema validation, SHA-256 test-integrity checks, subprocess execution logs, and containerized Docker support—now merged into `main` from `feat/docker-sandbox` (PR #2).
 
 ---
 
