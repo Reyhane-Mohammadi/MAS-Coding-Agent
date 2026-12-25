@@ -1,12 +1,31 @@
-# Multi-Agent Coding Agent 
+متأسفانه من دسترسی مستقیم به فایل‌های محلی روی سیستم تو یا مخزن گیت‌هاب ندارم که خودکار `README.md` را ویرایش کنم؛ ولی می‌توانی همین متن آماده را یک‌جا کپی کنی و کل محتوای `README.md` را در VS Code عوض کنی تا بدون هیچ علامت اشتباهی درست شود:
 
-An autonomous multi-agent coding and verification pipeline developed project. Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by Pydantic schema validation, SHA-256 test-integrity checks, subprocess execution logs, and containerized Docker support—now merged into `main` from `feat/docker-sandbox` (PR #2).
+# Multi-Agent Coding Agent (`MAS-Coding-Agent`)
+
+An autonomous multi-agent coding and verification pipeline developed for the **Multi-Agent Systems** course project (**IASBS**, Fall 1405, Dr. Afsharchi). Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by Pydantic schema validation, SHA-256 test-integrity checks, subprocess execution logs, and containerized Docker support—now merged into `main` from `feat/docker-sandbox` (PR #2).
 
 ---
 
 ## Architecture & Core Modules
 
-The system uses **centralized orchestration** across a bounded **Coder → Execute/Validate → Verifier** feedback loop:
+```mermaid
+flowchart TD
+    A[User Instruction / CLI] --> B[Orchestrator - agent/loop.py]
+    B --> C[Coder Agent - Generates workspace/detect.py]
+    C --> D[Runner - agent/runner.py<br/>Subprocess & Timeout 124s]
+    D --> E[Guard - agent/guard.py<br/>SHA-256 & Fail-Closed]
+    E --> F[Pydantic Schema - agent/schema.py]
+    F --> G[Verifier Agent<br/>JSON Verdict]
+    G -->|Pass| H[Final Report & Artifacts<br/>artifacts/last_run_report.md]
+    G -->|Fail & Retries Left| B
+    subgraph Docker Sandbox
+        D
+        E
+    end
+
+```
+
+The system uses **centralized orchestration** across a bounded **Coder -> Execute/Validate -> Verifier** feedback loop:
 
 * **`agent/cli.py`**: Parses CLI arguments (`--instruction`, `--max-retries`, `--timeout`), loads `.env`, runs the orchestration loop, writes `artifacts/last_run_report.md`, and returns exit codes.
 * **`agent/loop.py`**: Coordinates retries, strips code fences from generated outputs, parses verifier JSON verdicts, and falls back to `DEFAULT_MODEL` (`qwen/qwen3.8-27b`) when `LLM_MODEL` is unset or empty.
