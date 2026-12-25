@@ -1,7 +1,6 @@
+# Multi-Agent Coding Agent (`MAS-Coding-Agent`)
 
-# Multi-Agent Coding Agent
-
-An autonomous multi-agent coding and verification pipeline developed for the **Multi-Agent Systems** course project. Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by Pydantic schema validation, SHA-256 test-integrity checks, subprocess execution logs, and containerized Docker support on the `feat/docker-sandbox` branch.
+An autonomous multi-agent coding and verification pipeline developed for the **Multi-Agent Systems** course project (**IASBS**, Fall 1405, Dr. Afsharchi). Given a natural-language instruction, the system generates and iteratively verifies `workspace/detect.py` exposing `detect(image_path)` for YOLO-based object detection, backed by Pydantic schema validation, SHA-256 test-integrity checks, subprocess execution logs, and containerized Docker support—now merged into `main` from `feat/docker-sandbox` (PR #2).
 
 ---
 
@@ -85,7 +84,7 @@ pip install -r requirements.txt
 
 ### 3. Docker Desktop & WSL2 (Windows)
 
-Containerized support is prepared on `feat/docker-sandbox` using WSL2 and Docker Desktop (verified with Docker `29.10.2` and Docker Compose `v5.8.1`):
+Containerized support was developed on `feat/docker-sandbox` and merged into `main` using WSL2 and Docker Desktop (verified with Docker `29.10.2` and Docker Compose `v5.8.1`):
 
 1. Install and enable WSL2 (`wsl --install`), then reboot if prompted.
 2. Install **Docker Desktop** with the WSL2 backend enabled.
@@ -104,7 +103,6 @@ docker compose version
 ### Containerized Execution (Docker Compose)
 
 ```powershell
-git checkout feat/docker-sandbox
 docker compose build
 docker compose run --rm coding-agent python -m pytest -v
 docker compose up
@@ -123,7 +121,8 @@ python -m agent.cli --max-retries 3 --timeout 120
 
 ## Verification, Hardening & Security Boundaries
 
-* **Contract tests**: `tests/test_detect_contract.py` verifies the `detect(image_path)` contract via `pytest`.
+* **Contract tests**: `tests/test_detect_contract.py` verifies the `detect(image_path)` contract via `pytest` (verified passing on `main` with Python `3.12.0` and `pytest 9.2.0`).
 * **Hardening notes**: Safer verifier JSON/fence parsing (`agent/loop.py`), fail-closed `test_hashes.json` verification (`agent/guard.py`), fallback model handling, and safe stream decoding on timeout (`agent/runner.py`).
 * **Repository hygiene**: Keep `.env`, API keys, report deliverables (such as `ReyhaneMohammadi-14044112-Agent.docx`), and duplicate weight files out of versioned commits; `.dockerignore` prevents bundling them into container images.
 * **Open sandbox limits**: Confirm whether `LLM_API_KEY` is excluded from untrusted child environments and whether manifest tampering is checked against an in-memory baseline before claiming full isolation.
+
