@@ -1,10 +1,6 @@
 services:
-  coding-agent:
-    build: .
-    container_name: mas-coding-agent
-    env_file:
-      - .env
-    volumes:
-      - ./workspace:/app/workspace
-      - ./artifacts:/app/artifacts
-    command: ["python", "-m", "agent.cli", "--max-retries", "3", "--timeout", "120"]
+  sandbox:
+    image: mas-sandbox:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox

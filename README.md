@@ -297,8 +297,7 @@ Structured sandbox logs are stored under:
 ```text
 artifacts/runs/
 ```
-
-The original Dockerfile and Docker Compose configuration are retained from an earlier project version. The recommended execution method for the current architecture is the host orchestrator with Dockerfile.sandbox.
+The sandbox image can alternatively be built using `docker compose build sandbox`. The coding agent runs on the host machine.
 
 ---
 
