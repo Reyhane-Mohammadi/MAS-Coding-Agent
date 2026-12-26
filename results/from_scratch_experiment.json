@@ -1,0 +1,10 @@
+{
+  "experiment": "Generation from scratch",
+  "initial_file_exists": false,
+  "generated_file_exists": true,
+  "success": true,
+  "attempts": 1,
+  "detections": 19,
+  "duration_sec": 20.92,
+  "last_error": ""
+}

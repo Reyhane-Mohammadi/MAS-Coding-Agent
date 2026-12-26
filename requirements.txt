@@ -3,3 +3,8 @@ python-dotenv
 pydantic
 pytest
 ultralytics
+torch
+torchvision
+streamlit
+pillow
+pandas

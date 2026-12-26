@@ -3,9 +3,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-RoleName = Literal["coder", "verifier"]
+RoleName = Literal["planner", "coder", "verifier"]
 
-
+PLANNER_ROLE = AgentRole(
+    name="planner",
+    title="Planner Agent",
+    goal=(
+        "Analyze the user instruction and produce "
+        "a concise implementation and validation plan."
+    ),
+    can_write_workspace=False,
+)
 @dataclass(frozen=True)
 class AgentRole:
     name: RoleName
