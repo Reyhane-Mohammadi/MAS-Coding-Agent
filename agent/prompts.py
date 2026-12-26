@@ -1,32 +1,85 @@
+
 from __future__ import annotations
 
+
 CODER_SYSTEM_PROMPT = """You are the Coder Agent in a Multi-Agent Coding System.
-Your ONLY deliverable is clean Python code for workspace/detect.py containing:
-    def detect(image_path: str) -> list[dict]:
+
+Generate or minimally repair workspace/detect.py.
+
 Requirements:
-- Use YOLO (ultralytics.YOLO) to detect objects in the image at image_path.
-- Return a list of dicts. Each dict must have:
-  * "label": str (class name)
-  * "confidence": float in [0.0, 1.0]
-  * "box": [x1, y1, x2, y2] in pixels (floats, 0 <= x1 < x2, 0 <= y1 < y2)
-- Never reference, modify, or bypass reference test files.
-- Output ONLY valid Python code (no markdown fences, no commentary)."""
+- Expose detect(image_path: str) -> list[dict].
+- Use ultralytics.YOLO.
+- Default model: yolov8s.pt.
+- Support YOLO_MODEL environment variable.
+- Cache the loaded model using lru_cache.
+- Use confidence threshold 0.25 and image size 640.
+- Return dictionaries with exactly:
+  label: str
+  confidence: float between 0 and 1
+  box: [x1, y1, x2, y2] in pixels.
+- Clip coordinates to image boundaries.
+- Reject invalid bounding boxes.
+- Sort detections by descending confidence.
+- Preserve working functionality during repairs.
+- Never modify or bypass reference tests.
+- Never hardcode detection results.
+- Output only valid Python code.
+"""
 
 
-def build_coder_user_prompt(instruction: str, previous_error: str | None = None) -> str:
-    base = (
-        f"Task instruction:\n{instruction}\n\n"
-        "Target image path in sandbox: images/street.jpg (relative to workspace)."
+def build_coder_user_prompt(
+    instruction: str,
+    previous_error: str | None = None,
+    previous_code: str | None = None,
+) -> str:
+
+    prompt = (
+        f"Task: {instruction}\n"
+        "Target image: images/street.jpg\n"
     )
+
+    if previous_code:
+        prompt += f"\nCurrent code:\n{previous_code}\n"
+
     if previous_error:
-        base += (
-            "\n\nPrevious execution/verification error (apply minimal targeted fix):\n"
-            f"{previous_error}"
+        prompt += (
+            f"\nPrevious error:\n{previous_error}\n"
+            "Apply the smallest necessary fix."
         )
-    return base
+
+    return prompt
 
 
 VERIFIER_SYSTEM_PROMPT = """You are the Verifier Agent.
-Given the code of detect.py, the sandbox execution stdout/stderr, and schema validation
-results, respond strictly as JSON with keys:
-  {"passed": bool, "reason": str, "minimal_fix": str}"""
+
+Review the generated code and execution evidence.
+
+Check:
+- Function contract compliance.
+- Correct YOLO usage.
+- Valid confidence and bounding boxes.
+- No hardcoded detections.
+- No test manipulation.
+- Successful runtime validation.
+
+Reject only concrete issues supported by evidence.
+Do not invent errors.
+
+Return only JSON:
+{"passed": true, "reason": "...", "minimal_fix": ""}
+"""
+PLANNER_SYSTEM_PROMPT = """You are the Planner Agent.
+
+Analyze the user's object detection coding task.
+
+Produce a concise implementation plan covering:
+- Model selection
+- Function contract
+- Detection processing
+- Validation requirements
+
+Preserve the mandatory YOLO detection contract.
+Never modify reference tests.
+Do not generate code.
+Use at most 100 words.
+"""

@@ -9,9 +9,20 @@ from typing import List
 
 from groq import Groq
 
-from agent.guard import ensure_path_within, verify_test_baseline
-from agent.prompts import CODER_SYSTEM_PROMPT, VERIFIER_SYSTEM_PROMPT, build_coder_user_prompt
+from agent.guard import (
+    ensure_path_within,
+    verify_test_baseline,
+)
+
+from agent.prompts import (
+    PLANNER_SYSTEM_PROMPT,
+    CODER_SYSTEM_PROMPT,
+    VERIFIER_SYSTEM_PROMPT,
+    build_coder_user_prompt,
+)
+
 from agent.runner import verify_detect_module
+
 
 DEFAULT_MODEL = "qwen/qwen3.8-27b"
 
@@ -27,34 +38,67 @@ class AgentRunSummary:
 
 def _strip_code_fences(raw: str) -> str:
     cleaned = raw.strip()
-    cleaned = re.sub(r"^```(?:python|json)?\s*", "", cleaned, flags=re.IGNORECASE)
+
+    cleaned = re.sub(
+        r"^```(?:python|json)?\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+
     cleaned = re.sub(r"\s*```$", "", cleaned)
+
     return cleaned.strip()
 
 
 def _parse_verdict_json(raw: str) -> dict:
     cleaned = _strip_code_fences(raw)
+
     try:
         data = json.loads(cleaned)
+
     except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+        match = re.search(
+            r"\{.*\}",
+            cleaned,
+            flags=re.DOTALL,
+        )
+
         if not match:
             raise
+
         data = json.loads(match.group(0))
+
     if not isinstance(data, dict):
-        raise ValueError("Verifier verdict must be a JSON object.")
+        raise ValueError(
+            "Verifier verdict must be a JSON object."
+        )
+
     return data
 
 
-def _call_groq(client: Groq, model: str, system_prompt: str, user_prompt: str) -> str:
+def _call_groq(
+    client: Groq,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+) -> str:
+
     resp = client.chat.completions.create(
         model=model,
         temperature=0.1,
         messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
+            {
+                "role": "system",
+                "content": system_prompt,
+            },
+            {
+                "role": "user",
+                "content": user_prompt,
+            },
         ],
     )
+
     return resp.choices[0].message.content or ""
 
 
@@ -64,51 +108,177 @@ def run_coding_loop(
     max_retries: int = 3,
     timeout_sec: int = 120,
 ) -> AgentRunSummary:
-    api_key = (os.getenv("LLM_API_KEY") or "").strip()
-    model = (os.getenv("LLM_MODEL") or "").strip() or DEFAULT_MODEL
+
+    api_key = (
+        os.getenv("LLM_API_KEY") or ""
+    ).strip()
+
+    model = (
+        os.getenv("LLM_MODEL") or ""
+    ).strip() or DEFAULT_MODEL
 
     if not api_key:
-        raise RuntimeError("LLM_API_KEY is missing in environment/.env")
+        raise RuntimeError(
+            "LLM_API_KEY is missing in environment/.env"
+        )
+
+    if max_retries < 1:
+        raise ValueError("max_retries must be positive")
 
     client = Groq(api_key=api_key)
+
     workspace_dir = repo_root / "workspace"
     tests_dir = repo_root / "tests"
-    manifest_path = repo_root / "artifacts" / "test_hashes.json"
-    detect_path = ensure_path_within(workspace_dir / "detect.py", [workspace_dir])
-    image_path = workspace_dir / "images" / "street.jpg"
+
+    manifest_path = (
+        repo_root / "artifacts" / "test_hashes.json"
+    )
+
+    detect_path = ensure_path_within(
+        workspace_dir / "detect.py",
+        [workspace_dir],
+    )
+
+    image_path = (
+        workspace_dir / "images" / "street.jpg"
+    )
 
     verify_test_baseline(tests_dir, manifest_path)
+
+
+
+    print("[Planner] Analyzing instruction...")
+
+    plan = _call_groq(
+        client,
+        model,
+        PLANNER_SYSTEM_PROMPT,
+        instruction,
+    )
+
+    print(f"[Planner] Plan:\n{plan}")
+
+    planned_instruction = (
+        f"{instruction}\n\n"
+        f"Implementation plan:\n{plan}"
+    )
 
     previous_error: str | None = None
     last_detections: List[dict] = []
 
+
+
     for attempt in range(1, max_retries + 1):
-        verify_test_baseline(tests_dir, manifest_path)
 
-        coder_prompt = build_coder_user_prompt(instruction, previous_error=previous_error)
-        raw_code = _call_groq(client, model, CODER_SYSTEM_PROMPT, coder_prompt)
-        code_text = _strip_code_fences(raw_code) + "\n"
-        detect_path.write_text(code_text, encoding="utf-8")
+        verify_test_baseline(
+            tests_dir,
+            manifest_path,
+        )
 
-        verify_test_baseline(tests_dir, manifest_path)
+        previous_code = (
+            detect_path.read_text(encoding="utf-8")
+            if detect_path.exists()
+            else None
+        )
+
+        coder_prompt = build_coder_user_prompt(
+            planned_instruction,
+            previous_error=previous_error,
+            previous_code=previous_code,
+        )
+
+
+
+        print(
+            f"[Coder] Attempt {attempt}/{max_retries}"
+        )
 
         try:
-            detections = verify_detect_module(detect_path, image_path, timeout_sec=timeout_sec)
+            raw_code = _call_groq(
+                client,
+                model,
+                CODER_SYSTEM_PROMPT,
+                coder_prompt,
+            )
+
+            code_text = (
+                _strip_code_fences(raw_code) + "\n"
+            )
+
+            if not code_text.strip():
+                raise ValueError("Coder returned empty code")
+
+            compile(code_text, str(detect_path), "exec")
+
+            detect_path.write_text(
+                code_text,
+                encoding="utf-8",
+            )
+
+            verify_test_baseline(
+                tests_dir,
+                manifest_path,
+            )
+
+
+            print("[Executor] Running generated code...")
+
+            last_detections = []
+
+            detections = verify_detect_module(
+                detect_path,
+                image_path,
+                timeout_sec=timeout_sec,
+            )
+
             last_detections = detections
+
+            if not detections:
+                raise ValueError(
+                    "No objects detected in reference image."
+                )
+
+            print(
+                f"[Executor] Detected "
+                f"{len(detections)} objects."
+            )
+
+
+
+            print("[Verifier] Reviewing results...")
 
             verifier_input = json.dumps(
                 {
                     "attempt": attempt,
+                    "code": code_text,
+                    "runtime_validation": "passed",
                     "detections_count": len(detections),
                     "sample": detections[:3],
                 },
                 ensure_ascii=False,
             )
-            verdict_raw = _call_groq(client, model, VERIFIER_SYSTEM_PROMPT, verifier_input)
-            verdict = _parse_verdict_json(verdict_raw)
+
+            verdict_raw = _call_groq(
+                client,
+                model,
+                VERIFIER_SYSTEM_PROMPT,
+                verifier_input,
+            )
+
+            verdict = _parse_verdict_json(
+                verdict_raw
+            )
+
+            verify_test_baseline(
+                tests_dir,
+                manifest_path,
+            )
 
             if verdict.get("passed") is True:
-                verify_test_baseline(tests_dir, manifest_path)
+
+                print("[Verifier] Validation passed.")
+                print("[Reporter] Preparing final report.")
+
                 return AgentRunSummary(
                     passed=True,
                     attempts=attempt,
@@ -116,9 +286,29 @@ def run_coding_loop(
                     last_error="",
                     detect_path=detect_path,
                 )
-            previous_error = verdict.get("minimal_fix") or verdict.get("reason") or "Verifier rejected"
+
+            previous_error = str(
+                verdict.get("minimal_fix")
+                or verdict.get("reason")
+                or "Verifier rejected generated code"
+            )[-2000:]
+
         except Exception as exc:
-            previous_error = f"{type(exc).__name__}: {exc}"
+
+            previous_error = (
+                f"{type(exc).__name__}: {exc}"
+            )[-2000:]
+
+        
+        verify_test_baseline(
+            tests_dir,
+            manifest_path,
+        )
+
+        print(f"[Repair] {previous_error}")
+
+
+    print("[Reporter] Maximum attempts reached.")
 
     return AgentRunSummary(
         passed=False,
