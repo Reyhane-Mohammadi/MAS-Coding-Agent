@@ -1,22 +1,20 @@
-
 import os
 from functools import lru_cache
 from ultralytics import YOLO
 
 
-@lru_cache(maxsize=2)
-def load_model(model_name: str):
+@lru_cache(maxsize=1)
+def get_model():
+    model_name = os.getenv("YOLO_MODEL", "yolov8s.pt")
     return YOLO(model_name)
 
 
 def detect(image_path: str) -> list[dict]:
-    model_name = os.getenv("YOLO_MODEL", "yolov8s.pt")
-    model = load_model(model_name)
+    model = get_model()
 
     results = model.predict(
         source=image_path,
         conf=0.25,
-        iou=0.45,
         imgsz=640,
         verbose=False
     )

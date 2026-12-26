@@ -2,6 +2,28 @@
 from __future__ import annotations
 
 
+PLANNER_SYSTEM_PROMPT = """You are the Planner Agent.
+
+Analyze the user's object detection coding task.
+
+Mandatory requirements:
+- Use YOLOv8s (yolov8s.pt).
+- Respect the YOLO_MODEL environment variable.
+- Cache the loaded model using lru_cache.
+- Use confidence threshold 0.25 and image size 640.
+- Preserve the detect(image_path) function contract.
+- Clip bounding boxes to image boundaries.
+- Reject invalid bounding boxes.
+- Sort detections by descending confidence.
+- Validate using the reference image and reference tests.
+- Never modify or bypass tests.
+
+Produce a concise implementation plan.
+Do not generate code.
+Use at most 100 words.
+"""
+
+
 CODER_SYSTEM_PROMPT = """You are the Coder Agent in a Multi-Agent Coding System.
 
 Generate or minimally repair workspace/detect.py.
@@ -27,6 +49,29 @@ Requirements:
 """
 
 
+VERIFIER_SYSTEM_PROMPT = """You are the Verifier Agent.
+
+Review the generated code and execution evidence.
+
+Check:
+- Function contract compliance.
+- Correct YOLOv8s usage.
+- YOLO_MODEL environment variable support.
+- Valid confidence and bounding boxes.
+- Model caching.
+- No hardcoded detections.
+- No test manipulation.
+- Successful runtime validation.
+- Successful reference test execution.
+
+Reject only concrete issues supported by evidence.
+Do not invent errors.
+
+Return only JSON:
+{"passed": true, "reason": "...", "minimal_fix": ""}
+"""
+
+
 def build_coder_user_prompt(
     instruction: str,
     previous_error: str | None = None,
@@ -48,38 +93,3 @@ def build_coder_user_prompt(
         )
 
     return prompt
-
-
-VERIFIER_SYSTEM_PROMPT = """You are the Verifier Agent.
-
-Review the generated code and execution evidence.
-
-Check:
-- Function contract compliance.
-- Correct YOLO usage.
-- Valid confidence and bounding boxes.
-- No hardcoded detections.
-- No test manipulation.
-- Successful runtime validation.
-
-Reject only concrete issues supported by evidence.
-Do not invent errors.
-
-Return only JSON:
-{"passed": true, "reason": "...", "minimal_fix": ""}
-"""
-PLANNER_SYSTEM_PROMPT = """You are the Planner Agent.
-
-Analyze the user's object detection coding task.
-
-Produce a concise implementation plan covering:
-- Model selection
-- Function contract
-- Detection processing
-- Validation requirements
-
-Preserve the mandatory YOLO detection contract.
-Never modify reference tests.
-Do not generate code.
-Use at most 100 words.
-"""

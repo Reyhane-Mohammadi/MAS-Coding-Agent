@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
+import tempfile
 import time
 import uuid
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
@@ -13,6 +16,7 @@ from agent.guard import (
     ensure_path_within,
     verify_test_baseline,
 )
+
 from agent.schema import validate_detections_payload
 
 
@@ -95,17 +99,21 @@ def run_command_sandboxed(
     except subprocess.TimeoutExpired as exc:
         timed_out = True
         returncode = 124
+
         stdout = _coerce_stream_text(exc.stdout)
         stderr = _coerce_stream_text(exc.stderr)
 
         stderr += f"\n[TIMEOUT] Exceeded {timeout_sec}s"
 
     finally:
-        subprocess.run(
-            ["docker", "rm", "-f", container_name],
-            capture_output=True,
-            timeout=30,
-        )
+        try:
+            subprocess.run(
+                ["docker", "rm", "-f", container_name],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
     duration = round(time.perf_counter() - started, 3)
 
@@ -155,10 +163,6 @@ def verify_detect_module(
 
     workspace = detect_path.parent.resolve()
 
-    relative_image = image_path.resolve().relative_to(
-        workspace
-    ).as_posix()
-
     code = (
         "import json, sys; "
         "from detect import detect; "
@@ -166,22 +170,42 @@ def verify_detect_module(
         "print(json.dumps(result))"
     )
 
-    result = run_command_sandboxed(
-        args=[
-            "python",
-            "-c",
-            code,
-            f"/sandbox/{relative_image}",
-        ],
-        cwd=workspace,
-        logs_dir=workspace.parent / "artifacts" / "runs",
-        timeout_sec=timeout_sec,
-    )
+    with tempfile.TemporaryDirectory(
+        prefix="mas-detect-"
+    ) as temp_dir:
+
+        staging = Path(temp_dir)
+
+        shutil.copy2(
+            detect_path,
+            staging / "detect.py",
+        )
+
+        image_name = "input" + image_path.suffix.lower()
+
+        shutil.copy2(
+            image_path,
+            staging / image_name,
+        )
+
+        result = run_command_sandboxed(
+            args=[
+                "python",
+                "-c",
+                code,
+                f"/sandbox/{image_name}",
+            ],
+            cwd=staging,
+            logs_dir=workspace.parent / "artifacts/runs",
+            timeout_sec=timeout_sec,
+        )
 
     if result.timed_out or result.returncode != 0:
         raise RuntimeError(
-            f"Sandbox execution failed:\n"
-            f"{result.stderr or result.stdout}"
+            "Sandbox execution failed:\n"
+            + result.stderr
+            + "\n"
+            + result.stdout
         )
 
     lines = result.stdout.strip().splitlines()
@@ -193,23 +217,74 @@ def verify_detect_module(
 
     return validate_detections_payload(payload)
 
+
 def verify_reference_tests(
     repo_root: Path,
     timeout_sec: int = 180,
-) -> None:
+) -> RunResult:
+
+    repo_root = repo_root.resolve()
 
     tests_dir = repo_root / "tests"
-    manifest = repo_root / "artifacts/test_hashes.json"
 
-    verify_test_baseline(tests_dir, manifest)
-
-    detections = verify_detect_module(
-        repo_root / "workspace/detect.py",
-        repo_root / "workspace/images/street.jpg",
-        timeout_sec=timeout_sec,
+    manifest = (
+        repo_root / "artifacts/test_hashes.json"
     )
 
-    if not detections:
-        raise RuntimeError("Reference image detection failed")
-
     verify_test_baseline(tests_dir, manifest)
+
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="mas-tests-"
+        ) as temp_dir:
+
+            staging = Path(temp_dir)
+
+            (staging / "agent").mkdir()
+            (staging / "tests").mkdir()
+
+            (staging / "workspace/images").mkdir(
+                parents=True
+            )
+
+            files = [
+                "agent/schema.py",
+                "tests/test_detect_contract.py",
+                "workspace/detect.py",
+                "workspace/images/street.jpg",
+            ]
+
+            for relative_path in files:
+                shutil.copy2(
+                    repo_root / relative_path,
+                    staging / relative_path,
+                )
+
+            result = run_command_sandboxed(
+                args=[
+                    "python", "-m", "pytest",
+                    "-q",
+                    "-p", "no:cacheprovider",
+                    "tests/test_detect_contract.py",
+                ],
+                cwd=staging,
+                logs_dir=repo_root / "artifacts/runs",
+                timeout_sec=timeout_sec,
+            )
+
+            if (
+                result.timed_out
+                or result.returncode != 0
+                or "1 passed" not in result.stdout
+            ):
+                raise RuntimeError(
+                    "Reference test failed:\n"
+                    + result.stdout
+                    + "\n"
+                    + result.stderr
+                )
+
+            return result
+
+    finally:
+        verify_test_baseline(tests_dir, manifest)

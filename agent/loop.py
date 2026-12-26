@@ -1,8 +1,10 @@
+
 from __future__ import annotations
 
 import json
 import os
 import re
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List
@@ -10,6 +12,7 @@ from typing import List
 from groq import Groq
 
 from agent.guard import (
+    IntegrityError,
     ensure_path_within,
     verify_test_baseline,
 )
@@ -21,7 +24,10 @@ from agent.prompts import (
     build_coder_user_prompt,
 )
 
-from agent.runner import verify_detect_module
+from agent.runner import (
+    verify_detect_module,
+    verify_reference_tests,
+)
 
 
 DEFAULT_MODEL = "qwen/qwen3.8-27b"
@@ -37,6 +43,7 @@ class AgentRunSummary:
 
 
 def _strip_code_fences(raw: str) -> str:
+
     cleaned = raw.strip()
 
     cleaned = re.sub(
@@ -46,18 +53,24 @@ def _strip_code_fences(raw: str) -> str:
         flags=re.IGNORECASE,
     )
 
-    cleaned = re.sub(r"\s*```$", "", cleaned)
+    cleaned = re.sub(
+        r"\s*```$",
+        "",
+        cleaned,
+    )
 
     return cleaned.strip()
 
 
 def _parse_verdict_json(raw: str) -> dict:
+
     cleaned = _strip_code_fences(raw)
 
     try:
         data = json.loads(cleaned)
 
     except json.JSONDecodeError:
+
         match = re.search(
             r"\{.*\}",
             cleaned,
@@ -109,6 +122,8 @@ def run_coding_loop(
     timeout_sec: int = 120,
 ) -> AgentRunSummary:
 
+    repo_root = repo_root.resolve()
+
     api_key = (
         os.getenv("LLM_API_KEY") or ""
     ).strip()
@@ -123,7 +138,9 @@ def run_coding_loop(
         )
 
     if max_retries < 1:
-        raise ValueError("max_retries must be positive")
+        raise ValueError(
+            "max_retries must be positive"
+        )
 
     client = Groq(api_key=api_key)
 
@@ -131,7 +148,7 @@ def run_coding_loop(
     tests_dir = repo_root / "tests"
 
     manifest_path = (
-        repo_root / "artifacts" / "test_hashes.json"
+        repo_root / "artifacts/test_hashes.json"
     )
 
     detect_path = ensure_path_within(
@@ -140,12 +157,15 @@ def run_coding_loop(
     )
 
     image_path = (
-        workspace_dir / "images" / "street.jpg"
+        workspace_dir / "images/street.jpg"
     )
 
-    verify_test_baseline(tests_dir, manifest_path)
+    verify_test_baseline(
+        tests_dir,
+        manifest_path,
+    )
 
-
+    # Phase 1: Planning
 
     print("[Planner] Analyzing instruction...")
 
@@ -166,7 +186,13 @@ def run_coding_loop(
     previous_error: str | None = None
     last_detections: List[dict] = []
 
+    previous_code = (
+        detect_path.read_text(encoding="utf-8")
+        if detect_path.exists()
+        else None
+    )
 
+    # Phase 2: Coding and repair loop
 
     for attempt in range(1, max_retries + 1):
 
@@ -175,11 +201,7 @@ def run_coding_loop(
             manifest_path,
         )
 
-        previous_code = (
-            detect_path.read_text(encoding="utf-8")
-            if detect_path.exists()
-            else None
-        )
+        last_detections = []
 
         coder_prompt = build_coder_user_prompt(
             planned_instruction,
@@ -187,13 +209,14 @@ def run_coding_loop(
             previous_code=previous_code,
         )
 
-
-
         print(
             f"[Coder] Attempt {attempt}/{max_retries}"
         )
 
         try:
+
+            # Phase 3: Code generation
+
             raw_code = _call_groq(
                 client,
                 model,
@@ -206,9 +229,17 @@ def run_coding_loop(
             )
 
             if not code_text.strip():
-                raise ValueError("Coder returned empty code")
+                raise ValueError(
+                    "Coder returned empty code"
+                )
 
-            compile(code_text, str(detect_path), "exec")
+            previous_code = code_text
+
+            compile(
+                code_text,
+                str(detect_path),
+                "exec",
+            )
 
             detect_path.write_text(
                 code_text,
@@ -220,10 +251,11 @@ def run_coding_loop(
                 manifest_path,
             )
 
+            # Phase 4: Sandbox execution
 
-            print("[Executor] Running generated code...")
-
-            last_detections = []
+            print(
+                "[Executor] Running generated code..."
+            )
 
             detections = verify_detect_module(
                 detect_path,
@@ -243,15 +275,34 @@ def run_coding_loop(
                 f"{len(detections)} objects."
             )
 
+            # Phase 5: Reference testing
 
+            print(
+                "[Tester] Running reference tests..."
+            )
 
-            print("[Verifier] Reviewing results...")
+            test_result = verify_reference_tests(
+                repo_root,
+                timeout_sec=timeout_sec,
+            )
+
+            print(
+                f"[Tester] {test_result.stdout.strip()}"
+            )
+
+            # Phase 6: Verification
+
+            print(
+                "[Verifier] Reviewing results..."
+            )
 
             verifier_input = json.dumps(
                 {
                     "attempt": attempt,
                     "code": code_text,
                     "runtime_validation": "passed",
+                    "reference_tests": "passed",
+                    "test_output": test_result.stdout,
                     "detections_count": len(detections),
                     "sample": detections[:3],
                 },
@@ -276,8 +327,13 @@ def run_coding_loop(
 
             if verdict.get("passed") is True:
 
-                print("[Verifier] Validation passed.")
-                print("[Reporter] Preparing final report.")
+                print(
+                    "[Verifier] Validation passed."
+                )
+
+                print(
+                    "[Reporter] Preparing final report."
+                )
 
                 return AgentRunSummary(
                     passed=True,
@@ -293,22 +349,34 @@ def run_coding_loop(
                 or "Verifier rejected generated code"
             )[-2000:]
 
+        except IntegrityError:
+            raise
+
         except Exception as exc:
 
             previous_error = (
                 f"{type(exc).__name__}: {exc}"
             )[-2000:]
 
-        
         verify_test_baseline(
             tests_dir,
             manifest_path,
         )
 
+        # Phase 7: Error feedback
+
         print(f"[Repair] {previous_error}")
 
+        if attempt < max_retries:
+            print(
+                "[Repair] Sending feedback to Coder..."
+            )
 
-    print("[Reporter] Maximum attempts reached.")
+    # Phase 8: Final failure report
+
+    print(
+        "[Reporter] Maximum attempts reached."
+    )
 
     return AgentRunSummary(
         passed=False,
