@@ -1,0 +1,11 @@
+{
+  "experiment": "Controlled retry loop",
+  "fault_injected": true,
+  "feedback_received": true,
+  "success": true,
+  "agent_passed": true,
+  "attempts": 2,
+  "coder_calls": 2,
+  "detections": 19,
+  "last_error": ""
+}
