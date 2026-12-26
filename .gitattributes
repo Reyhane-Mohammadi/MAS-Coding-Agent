@@ -1,0 +1,2 @@
+* text=auto
+tests/*.py text eol=lf
