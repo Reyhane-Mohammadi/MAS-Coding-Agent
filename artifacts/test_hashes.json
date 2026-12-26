@@ -1,3 +1,7 @@
 {
-  "tests/test_detect_contract.py": "f1bc8689846a8a9489227e06c33e4ba2ac7f7f95316abc0b6372914836a9c8fc"
+  "tests/test_detect_contract.py": "f1bc8689846a8a9489227e06c33e4ba2ac7f7f95316abc0b6372914836a9c8fc",
+  "tests/test_guard_integrity.py": "5ae0e27e25f20c9437e4ed78293f7ee51f72f9157b1b804dafc8a06dd5b91178",
+  "tests/test_loop_helpers.py": "4f4c6f9a78523a460b1b4be78ad1cf6b92aaca6e1cc60c3fac7cc800b9ee6d6e",
+  "tests/test_runner_streams.py": "59f6edeef7e4924e88dd07832a27cf3fb7e6d363648c6f0ab4ca7ec6357e7fa9",
+  "tests/test_schema_validation.py": "b289d6008504e05ea139a6a9fbce5759a12a2b2ec924f369a981ec7389102a4a"
 }
