@@ -1,372 +1,585 @@
+
 # MAS-Coding-Agent
 
-**Evidence-Gated Multi-Agent Pipeline for Autonomous Code Generation, Validation, and Repair**
+**Evidence-Gated Multi-Agent System for Autonomous Code Generation, Validation, and Self-Repair**
 
-An autonomous multi-agent coding and verification system that generates and iteratively validates `workspace/detect.py`, exposing `detect(image_path)` for YOLO-based object detection. Rather than trusting a language model's self-assessment, the pipeline enforces Pydantic schema contracts, fail-closed SHA-256 test-integrity checks, isolated subprocess execution, structured run logging, containerized Docker sandbox support, and automated run-log summarization.
+An autonomous multi-agent coding system that transforms natural-language instructions into executable Python code, validates generated implementations, detects execution failures, and performs iterative self-repair without manual intervention.
 
----
+The project focuses on generating a YOLO-based object detection module through a coordinated multi-agent architecture, supported by Docker-isolated execution, automated testing, structured validation, and execution reporting.
 
-## Overview
-
-`MAS-Coding-Agent` coordinates specialized roles around a bounded **Coder → Execute/Validate → Verifier** feedback loop.
-
-Given a natural-language instruction, the system generates or repairs detection code, executes it under controlled boundaries, validates output schemas and reference tests, and records structured artifacts for every run.
-
-The system uses evidence-based acceptance: generated code is not accepted solely because the language model claims it is correct. Execution results, integrity checks, schema validation, and verifier decisions provide the evidence required for acceptance.
-
-## Key Objectives
-
-- Autonomous Python code generation and iterative repair for `workspace/detect.py`.
-- Evidence-gated acceptance backed by contract tests and subprocess exit/timeout signals.
-- Strict output schema enforcement using Pydantic (`label`, `confidence`, and `[x1, y1, x2, y2]` bounding boxes).
-- Tamper-evident reference test protection using SHA-256 manifests and fail-closed guards.
-- Controlled subprocess execution with timeout handling and structured run logs.
-- Reproducible containerized execution using Docker and Docker Compose.
-- Automated run-log aggregation and reporting.
-- End-to-end traceability through `artifacts/runs/`, `artifacts/last_run_report.md`, and `results/summary.md`.
+Developed as a final project for the Multi-Agent Systems course.
 
 ---
 
-## System Architecture
+## 1. Project Objectives
 
-The architecture separates code generation, execution, validation, verification, and reporting into specialized components.
+- Autonomous code generation from natural-language instructions.
+- Separation of planning, coding, and verification responsibilities.
+- Controlled execution of generated Python code.
+- Automated contract and reference testing.
+- Error-driven code correction through bounded retry cycles.
+- Protection of reference tests against unauthorized modification.
+- Structured logging and experimental evaluation.
+- Interactive demonstration through a Streamlit dashboard.
+
+---
+
+## 2. System Architecture
+
+The system consists of three LLM-based roles and three supporting execution and validation components.
 
 ```mermaid
 flowchart TD
-    A[Instruction / CLI] --> B[Orchestrator<br/>agent/loop.py]
-
-    B --> F[Integrity Guard<br/>agent/guard.py]
-    F -->|Integrity Passed| C[Coder Role<br/>agent/roles.py & prompts.py]
-
-    C --> D[Workspace Target<br/>workspace/detect.py]
-    D --> E[Subprocess Runner<br/>agent/runner.py]
-
-    E --> G[Schema Validator<br/>agent/schema.py]
-    G --> H[Verifier Role<br/>JSON Verdict]
-
-    H -->|Pass| I[Reporter<br/>artifacts/last_run_report.md]
-    H -->|Fail & Retries Left| B
-
-    subgraph Execution Boundary
-        E
-    end
-
-    E --> R[(JSON Run Logs<br/>artifacts/runs/)]
-
-    R --> J[Run Summarizer<br/>scripts/summarize_runs.py]
-    J --> K[Summary Table<br/>results/summary.md]
+    A[User Instruction] --> B[Planner Agent]
+    B --> C[Coder Agent]
+    C --> D[Generated Python Code]
+    D --> E[Docker Sandbox]
+    E --> F[Schema Validation]
+    F --> G[Reference Tests]
+    G --> H[Verifier Agent]
+    H -->|Accepted| I[Reporter]
+    E -->|Execution Failure| J[Error Feedback]
+    F -->|Invalid Output| J
+    G -->|Test Failure| J
+    H -->|Rejected| J
+    J --> K{Attempts Remaining?}
+    K -->|Yes| C
+    K -->|No| L[Failure Report]
+    M[SHA-256 Integrity Guard] -.-> E
+    M -.-> G
+    I --> N[Execution Artifacts]
+    L --> N
 ```
 
-### Core Components
+### Component Responsibilities
 
 | Component | Responsibility |
 |---|---|
-| **CLI Entrypoint (`agent/cli.py`)** | Parses command-line arguments such as `--instruction`, `--max-retries`, and `--timeout`, loads `.env`, invokes the orchestration loop, writes `artifacts/last_run_report.md`, and returns execution exit codes. |
-| **Orchestrator (`agent/loop.py`)** | Manages bounded retry cycles, coordinates specialized roles, handles model responses, strips Markdown code fences, parses verifier JSON verdicts, and falls back to `DEFAULT_MODEL` when `LLM_MODEL` is unset. |
-| **Roles & Prompts (`agent/roles.py`, `agent/prompts.py`)** | Separates `CODER_ROLE` and `VERIFIER_ROLE` responsibilities through specialized roles and structured prompt templates. |
-| **Subprocess Runner (`agent/runner.py`)** | Executes `detect(image_path)` in a child process with timeout handling (`124`), safe stream coercion (`_coerce_stream_text`), and structured JSON run logs under `artifacts/runs/`. |
-| **Schema Validator (`agent/schema.py`)** | Validates detection records using Pydantic models, enforcing the expected `label`, `confidence`, and bounding-box structure. |
-| **Integrity Guard (`agent/guard.py`)** | Enforces workspace path boundaries using `ensure_path_within` and verifies `tests/*.py` against `artifacts/test_hashes.json` with fail-closed behavior. |
-| **Reporter (`agent/reporter.py`)** | Compiles execution summaries and writes the latest run report to `artifacts/last_run_report.md`. |
-| **Run Summarizer (`scripts/summarize_runs.py`)** | Aggregates JSON execution logs under `artifacts/runs/`, including return codes, timeout information, and execution durations, into `results/summary.md`. |
+| Planner | Analyzes the instruction and creates an implementation plan. |
+| Coder | Generates Python code and repairs failed implementations. |
+| Executor | Executes generated code inside an isolated Docker container. |
+| Tester | Runs the protected reference test and validates execution results. |
+| Verifier | Reviews generated code and validation evidence. |
+| Reporter | Produces structured execution summaries and reports. |
+
+The Planner, Coder, and Verifier use specialized LLM prompts. The Executor, Tester, and Reporter are deterministic supporting components.
 
 ---
 
-## Technologies
+## 3. Autonomous Workflow
 
-| Category | Technologies |
+1. Receive a natural-language instruction.
+2. Verify reference test integrity.
+3. Generate an implementation plan.
+4. Generate the target Python module.
+5. Check Python syntax.
+6. Execute the generated module inside Docker.
+7. Validate the detection output schema.
+8. Execute the reference test.
+9. Review the implementation and execution evidence.
+10. Accept the implementation or return error feedback.
+11. Repeat until successful or the maximum number of attempts is reached.
+12. Produce an execution summary.
+
+Acceptance depends on execution evidence and validation results rather than solely on the language model's assessment.
+
+---
+
+## 4. Object Detection Contract
+
+The generated module is located at:
+
+`workspace/detect.py`
+
+It exposes the following interface:
+
+```python
+def detect(image_path: str) -> list[dict]:
+    ...
+```
+
+Example output:
+
+```json
+[
+  {
+    "label": "car",
+    "confidence": 0.89,
+    "box": [120.0, 80.0, 340.0, 250.0]
+  }
+]
+```
+
+Each detection contains:
+
+- `label`: Object class name.
+- `confidence`: Confidence score between 0 and 1.
+- `box`: Bounding box coordinates `[x1, y1, x2, y2]` in pixels.
+
+The implementation uses YOLOv8s by default, model caching, bounding-box clipping, invalid-box filtering, and confidence-based sorting.
+
+---
+
+## 5. Technologies
+
+| Category | Technology |
 |---|---|
-| Language & Runtime | Python 3.12 |
-| LLM Integration | Groq API |
-| Default Model | `qwen/qwen3.8-27b` |
-| Object Detection | Ultralytics YOLO |
-| Model Weights | `workspace/yolov8n.pt` |
+| Programming Language | Python 3.12 |
+| LLM Provider | Groq API |
+| Default LLM | qwen/qwen3.8-27b |
+| Object Detection | Ultralytics YOLOv8s |
+| Deep Learning | PyTorch |
 | Data Validation | Pydantic |
-| Testing | pytest |
-| Integrity Protection | SHA-256 manifests |
-| Execution | Python subprocess |
-| Containerization | Docker, Docker Compose |
-| Version Control | Git, GitHub |
+| Automated Testing | pytest |
+| Execution Isolation | Docker |
+| Integrity Protection | SHA-256 |
+| User Interface | Streamlit |
+| Image Processing | OpenCV, Pillow |
+| Data Analysis | Pandas |
+| Version Control | Git and GitHub |
 
 ---
 
-## Repository Structure
+## 6. Repository Structure
 
 ```text
 MAS-Coding-Agent/
-├── agent/
-│   ├── cli.py
-│   ├── guard.py
-│   ├── loop.py
-│   ├── prompts.py
-│   ├── reporter.py
-│   ├── roles.py
-│   ├── runner.py
-│   └── schema.py
-│
-├── artifacts/
-│   ├── runs/
-│   ├── last_run_report.md
-│   └── test_hashes.json
-│
-├── results/
-│   └── summary.md
-│
-├── scripts/
-│   └── summarize_runs.py
-│
-├── tests/
-│   ├── test_detect_contract.py
-│   ├── test_guard_integrity.py
-│   ├── test_loop_helpers.py
-│   ├── test_runner_streams.py
-│   └── test_schema_validation.py
-│
-├── workspace/
-│   ├── images/
-│   ├── detect.py
-│   └── yolov8n.pt
-│
-├── .dockerignore
-├── .env.example
-├── .gitignore
-├── Dockerfile
-├── docker-compose.yml
-├── README.md
-└── requirements.txt
+|-- agent/
+|   |-- cli.py
+|   |-- guard.py
+|   |-- loop.py
+|   |-- prompts.py
+|   |-- reporter.py
+|   |-- roles.py
+|   |-- runner.py
+|   `-- schema.py
+|
+|-- artifacts/
+|   |-- runs/
+|   |-- last_run_report.md
+|   `-- test_hashes.json
+|
+|-- docs/
+|
+|-- results/
+|   |-- detections/
+|   |-- model_comparison/
+|   |-- from_scratch_experiment.json
+|   |-- retry_experiment.json
+|   `-- summary.md
+|
+|-- scripts/
+|   |-- compare_models.py
+|   |-- summarize_runs.py
+|   |-- test_from_scratch.py
+|   |-- test_retry_loop.py
+|   |-- test_self_repair.py
+|   `-- visualize_detections.py
+|
+|-- tests/
+|   |-- test_detect_contract.py
+|   |-- test_guard_integrity.py
+|   |-- test_loop_helpers.py
+|   |-- test_runner_streams.py
+|   `-- test_schema_validation.py
+|
+|-- workspace/
+|   |-- images/
+|   |   `-- street.jpg
+|   `-- detect.py
+|
+|-- dashboard.py
+|-- Dockerfile
+|-- Dockerfile.sandbox
+|-- docker-compose.yml
+|-- requirements.txt
+|-- .env.example
+|-- .dockerignore
+|-- .gitignore
+`-- README.md
 ```
 
 ---
 
-## Installation & Setup
+## 7. Installation
 
-### 1. Environment Configuration
+### Prerequisites
 
-Clone the repository:
+- Python 3.12
+- Git
+- Docker Desktop or Docker Engine
+- Groq API key
+- Internet access for initial dependency and model downloads
+
+### Clone the Repository
 
 ```bash
 git clone https://github.com/Reyhane-Mohammadi/MAS-Coding-Agent.git
 cd MAS-Coding-Agent
 ```
 
-Create a `.env` file based on `.env.example` and configure your provider credentials and execution limits:
-
-```env
-LLM_PROVIDER=groq
-LLM_MODEL=qwen/qwen3.8-27b
-LLM_API_KEY=your_groq_api_key_here
-SANDBOX_TIMEOUT_SEC=120
-MAX_RETRIES=3
-```
-
-**Important:** Never commit your `.env` file or expose API credentials in the repository.
-
-### 2. Local Python Environment
-
-Create and activate a virtual environment:
+### Create a Virtual Environment
 
 ```bash
 python -m venv .venv
 ```
 
-Windows (PowerShell / CMD):
+Windows PowerShell:
 
 ```powershell
-.venv\Scripts\activate
+.\.venv\Scripts\Activate.ps1
 ```
 
-Linux / macOS:
+Linux or macOS:
 
 ```bash
 source .venv/bin/activate
 ```
 
-Install dependencies:
+### Install Dependencies
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-### 3. Docker Desktop & WSL2
+### Configure Environment Variables
 
-Containerized execution was integrated through `feat/docker-sandbox` (PR #2) and merged into `main`.
+Create a `.env` file using `.env.example`.
 
-The Docker environment was verified with Docker `29.10.2` and Docker Compose `v5.8.1`.
-
-Check your installation:
-
-```powershell
-docker --version
-docker compose version
+```env
+LLM_PROVIDER=groq
+LLM_MODEL=qwen/qwen3.8-27b
+LLM_API_KEY=your_groq_api_key_here
 ```
+
+The configured LLM must be available through the Groq API.
+
+Execution limits can be configured through CLI arguments or dashboard controls.
+
+Never commit API keys or the `.env` file.
+
+### Build the Execution Sandbox
+
+Ensure Docker is running.
+
+```bash
+docker build -f Dockerfile.sandbox -t mas-sandbox:latest .
+```
+
+The sandbox image includes CPU-based PyTorch, Ultralytics, pytest, Pydantic, and pretrained YOLOv8s weights.
+
+The model weights are downloaded during image construction, allowing network-disabled detection at runtime.
 
 ---
 
-## Usage
+## 8. Running the Coding Agent
 
-### 1. Containerized Execution (Docker Compose)
-
-Build the Docker image:
-
-```powershell
-docker compose build
-```
-
-Run the test suite inside the container:
-
-```powershell
-docker compose run --rm coding-agent python -m pytest -v
-```
-
-Start the configured Docker Compose services:
-
-```powershell
-docker compose up
-```
-
-### 2. Local Execution
-
-Run the test suite:
+The orchestrator runs on the host machine and executes generated code inside the Docker sandbox.
 
 ```bash
-python -m pytest -v
+python -m agent.cli --max-retries 3 --timeout 180
 ```
 
-Generate the run summary:
+A custom instruction can also be provided:
 
 ```bash
-python scripts/summarize_runs.py
+python -m agent.cli --instruction "Create a YOLOv8s object detection module with a detect(image_path) function returning label, confidence and box." --max-retries 3 --timeout 180
 ```
 
-Run the coding agent:
+The latest CLI execution report is saved to:
 
-```bash
-python -m agent.cli --max-retries 3 --timeout 120
+```text
+artifacts/last_run_report.md
 ```
 
-To provide a custom instruction, use the `--instruction` argument:
+Structured sandbox logs are stored under:
 
-```bash
-python -m agent.cli --instruction "Implement YOLO-based object detection in workspace/detect.py" --max-retries 3 --timeout 120
+```text
+artifacts/runs/
 ```
+
+The original Dockerfile and Docker Compose configuration are retained from an earlier project version. The recommended execution method for the current architecture is the host orchestrator with Dockerfile.sandbox.
 
 ---
 
-## Verification & Hardening
+## 9. Interactive Dashboard
 
-### 1. Unit & Contract Test Suite
+The Streamlit dashboard provides a local interface for interacting with the coding agent and object detection module.
 
-The project test suite completed with the following recorded results:
+Start the dashboard:
 
-**13 passed, 1 warning in 3.15s**
+```bash
+python -m streamlit run dashboard.py --server.address 127.0.0.1
+```
 
-Test environment:
+Open:
 
-- Python `3.12.0`
-- pytest `9.2.0`
+http://localhost:8501
 
-The test suite covers the following areas:
+### Dashboard Pages
 
-| Test File | Coverage |
+| Page | Functionality |
 |---|---|
-| `test_detect_contract.py` | Validates the `detect(image_path)` interface and output contract on reference street imagery. |
-| `test_guard_integrity.py` | Tests path-traversal blocking through `ensure_path_within` and fail-closed behavior when test hashes are missing. |
-| `test_loop_helpers.py` | Tests prompts, `DEFAULT_MODEL`, `AgentRunSummary`, `build_coder_user_prompt`, `run_coding_loop` signature/defaults, and blocking live Groq calls without API keys. |
-| `test_runner_streams.py` | Tests safe stream text coercion for `bytes` and `None` inputs. |
-| `test_schema_validation.py` | Validates detection payloads and rejects out-of-range confidence scores or invalid bounding-box lengths. |
+| Overview | System architecture and capabilities. |
+| Coding Agent | Natural-language instructions, execution logs, generated code, and reports. |
+| Object Detection | Reference image or uploaded image detection, bounding boxes, statistics, and downloadable results. |
+| Experiments | Recorded controlled retry experiment results. |
 
-These tests provide offline verification of important system contracts without requiring live external LLM API calls.
+Object detection through the dashboard is executed inside the Docker sandbox.
 
-### 2. Run Log Summarization
+The dashboard is intended for local, single-user demonstrations.
 
-The project includes an automated run-log summarization utility:
+---
 
-`scripts/summarize_runs.py`
+## 10. Automated Testing
 
-It reads structured JSON execution logs from `artifacts/runs/` and generates a consolidated report at:
+### Host-Side Tests
 
-`results/summary.md`
+Run the trusted unit tests without directly importing generated detection code:
 
-The recorded summary contains four execution runs:
+```bash
+python -m pytest -q --ignore=tests/test_detect_contract.py
+```
 
-| Run | Duration | Status | Timeout |
-|---|---:|---|---|
-| Run 1 | 0.012s | Pass | No |
-| Run 2 | 10.331s | Pass | No |
-| Run 3 | 2.949s | Pass | No |
-| Run 4 | 3.118s | Pass | No |
+### Sandboxed Reference Test
 
-**Recorded results:** All four runs completed successfully without timeouts.
+```bash
+python -c "from pathlib import Path; from agent.runner import verify_reference_tests; print(verify_reference_tests(Path('.')).stdout)"
+```
 
-To regenerate the summary:
+Recorded test results:
+
+| Test Group | Result |
+|---|---|
+| Host-side unit tests | 12 passed |
+| Sandboxed reference test | 1 passed |
+| Total | 13 passed |
+
+The test suite covers schema validation, path boundaries, integrity protection, response parsing, stream handling, and the detection contract.
+
+---
+
+## 11. Experimental Evaluation
+
+Three experiments were conducted to evaluate the autonomous generation and repair capabilities.
+
+### Experiment 1: Generation from Scratch
+
+The existing detection module was temporarily removed before executing the coding agent.
+
+```bash
+python -m scripts.test_from_scratch
+```
+
+| Metric | Recorded Result |
+|---|---|
+| Initial detection module | Absent |
+| Generated module | Present |
+| Attempts | 1 |
+| Detected objects | 19 |
+| Execution time | 20.92 seconds |
+| Reference test | Passed |
+| Overall result | Success |
+
+The original implementation was restored after the experiment.
+
+### Experiment 2: Self-Repair
+
+A controlled runtime error was introduced into the existing detection module.
+
+```bash
+python -m scripts.test_self_repair
+```
+
+| Metric | Recorded Result |
+|---|---|
+| Initial runtime failure | Confirmed |
+| Repair attempts | 1 |
+| Detected objects | 19 |
+| Reference test | Passed |
+| Overall result | Success |
+
+The agent repaired the faulty implementation without manual code correction.
+
+### Experiment 3: Controlled Retry
+
+The first Coder response was intentionally replaced with faulty Python code to evaluate error feedback and iterative repair.
+
+```bash
+python -m scripts.test_retry_loop
+```
+
+| Metric | Recorded Result |
+|---|---|
+| Fault injection | Successful |
+| Initial execution failure | Detected |
+| Error feedback received | Yes |
+| Attempts | 2 |
+| Detected objects | 19 |
+| Reference test | Passed |
+| Overall result | Success |
+
+The first failure was deliberately injected. Subsequent repair was performed through the actual LLM integration.
+
+This experiment demonstrates the execution-error feedback mechanism rather than the natural failure rate of the LLM.
+
+---
+
+## 12. YOLO Model Comparison
+
+YOLOv8n and YOLOv8s were evaluated using the same reference image and identical inference settings.
+
+### Experimental Configuration
+
+| Parameter | Value |
+|---|---|
+| Device | CPU |
+| CPU threads | 2 |
+| Image size | 640 |
+| Confidence threshold | 0.25 |
+| IoU threshold | 0.45 |
+| Warm-up runs | 2 |
+| Measured repetitions | 5 |
+
+Run the comparison:
+
+```bash
+python -m scripts.compare_models
+```
+
+This experiment runs the pretrained models directly on the host, independently of the coding agent and Docker sandbox.
+
+### Recorded Results
+
+| Metric | YOLOv8n | YOLOv8s |
+|---|---:|---:|
+| Model size (MiB) | 6.25 | 21.54 |
+| Detected objects | 14 | 19 |
+| Unique classes | 4 | 4 |
+| Average confidence | 59.94% | 59.16% |
+| Mean prediction time | 41.2 ms | 101.2 ms |
+| Timing standard deviation | 1.8 ms | 8.2 ms |
+
+### Class Distribution
+
+| Object Class | YOLOv8n | YOLOv8s |
+|---|---:|---:|
+| Car | 7 | 8 |
+| Person | 5 | 8 |
+| Truck | 1 | 2 |
+| Bus | 1 | 0 |
+| Traffic light | 0 | 1 |
+| Total | 14 | 19 |
+
+### Visual Comparison
+
+| YOLOv8n | YOLOv8s |
+|---|---|
+| ![YOLOv8n](results/model_comparison/yolov8n.jpg) | ![YOLOv8s](results/model_comparison/yolov8s.jpg) |
+
+### Discussion
+
+YOLOv8s produced approximately 35.71% more detections on the reference image, while requiring approximately 2.46 times the mean prediction time.
+
+YOLOv8s was selected as the default model because the additional detections were considered useful for this demonstration, despite the increased computational cost.
+
+However, detection count and average confidence do not establish detection accuracy. Ground-truth annotations and a larger evaluation dataset would be required to calculate precision, recall, and mAP.
+
+The complete comparison results are available under:
+
+```text
+results/model_comparison/
+```
+
+---
+
+## 13. Execution Isolation and Integrity
+
+The execution sandbox applies the following controls:
+
+- Disabled container networking.
+- Read-only container filesystem.
+- Read-only mounted execution inputs.
+- Non-root container user.
+- Dropped Linux capabilities.
+- No-new-privileges security option.
+- CPU, memory, and process limits.
+- Execution timeouts and container cleanup.
+- Temporary staging of required execution files.
+- Structured execution logging.
+
+The host orchestrator does not pass its API credentials to the execution container.
+
+Reference test integrity is checked using SHA-256 hashes stored in:
+
+```text
+artifacts/test_hashes.json
+```
+
+Missing or modified test files cause integrity verification to fail.
+
+These controls improve isolation and test integrity but do not constitute a complete security boundary against all adversarial code.
+
+---
+
+## 14. Reporting
+
+Execution logs can be aggregated using:
 
 ```bash
 python scripts/summarize_runs.py
 ```
 
-### 3. Resilient Parsing & Fallbacks
+The consolidated summary is saved to:
 
-- Defensive Markdown code-fence stripping.
-- Robust verifier JSON parsing.
-- Default model fallback when `LLM_MODEL` is not configured.
-- Safe subprocess stream decoding, including `bytes` and `None` values.
-- Timeout handling and structured execution results.
+```text
+results/summary.md
+```
 
-### 4. Fail-Closed Integrity Guards
+Additional experimental artifacts include:
 
-- Workspace path boundaries are enforced through `ensure_path_within`.
-- Reference test files are verified against SHA-256 hashes.
-- Missing or mismatched `artifacts/test_hashes.json` entries block acceptance rather than silently degrading.
-- Test integrity is treated as a mandatory condition for trustworthy verification.
-
-### 5. Repository Hygiene
-
-- `.env` and sensitive credentials are excluded from version control.
-- `.dockerignore` controls which files are included in Docker build contexts.
-- Local reports and generated artifacts are handled separately from source code.
-- Duplicate model-weight artifacts are avoided in versioned commits.
+- Generation-from-scratch results.
+- Controlled retry results.
+- Model comparison CSV and JSON files.
+- Annotated detection images.
+- Structured sandbox execution logs.
 
 ---
 
-## Discussion
+## 15. Limitations
 
-Separating code generation from schema validation, hash-checked test integrity, offline contract testing, and structured execution reporting reduces the risk of silent regressions in LLM-assisted coding workflows.
-
-The multi-agent design introduces explicit responsibilities for code generation, execution, validation, and verification. This makes the pipeline more auditable than a single-shot code-generation approach.
-
-Automated run-log summarization further improves observability by consolidating execution outcomes, return codes, timeouts, and durations into a single report.
-
-However, multi-step verification and containerized execution introduce additional latency and orchestration overhead compared to single-shot generation. Consequently, the pipeline is particularly suitable for contract-critical coding tasks where auditability and verification matter more than raw generation speed.
-
----
-
-## Limitations
-
-- Unit and contract tests verify structural and behavioral expectations on reference inputs rather than exhaustive real-world lighting, occlusion, and environmental conditions.
-- Offline tests do not establish the reliability of live external LLM API integration.
-- Subprocess environment filtering for sensitive variables such as `LLM_API_KEY` and in-memory manifest baselines require further hardening before adversarial multi-tenant deployment.
-- Execution latency depends on external API availability, rate limits, and CPU/GPU inference hardware.
-- Docker containerization improves execution isolation, but additional security controls are necessary for hostile or untrusted code.
-- Dependency ecosystems may emit upstream deprecation warnings (for example, `anyio` under newer `pytest` releases) without invalidating contract checks.
+- The current implementation targets a specific object detection coding task rather than arbitrary software development.
+- LLM roles share the same configured language model.
+- Live generation depends on external API availability.
+- Reference tests cannot guarantee correctness for every possible input.
+- The model comparison uses a single reference image.
+- Ground-truth detection accuracy was not measured.
+- Docker isolation does not guarantee complete protection against malicious generated code.
+- The integrity manifest uses file hashes that may be affected by line-ending changes.
+- A failed generation run may leave an unsuccessful implementation in the workspace.
+- Dependencies are not fully version-locked.
+- The dashboard is intended for local, single-user operation.
 
 ---
 
-## Project Status
+## 16. Conclusion
 
-The project currently includes:
+MAS-Coding-Agent demonstrates an evidence-gated approach to autonomous code generation and iterative repair.
 
-- Multi-agent orchestration with bounded code-generation and repair cycles.
-- Specialized Coder and Verifier roles.
-- Pydantic-based output schema validation.
-- SHA-256 test-integrity protection and fail-closed guards.
-- Isolated subprocess execution with timeout handling.
-- Structured JSON execution logs.
-- Automated run-log summarization through `results/summary.md`.
-- An offline unit and contract test suite with 13 recorded passing tests.
-- Docker and Docker Compose integration.
-- End-to-end execution reporting and traceability.
+By combining specialized LLM roles with deterministic execution, schema validation, protected reference tests, and structured feedback, the system provides a reproducible experimental framework for studying multi-agent coding workflows.
 
-Core orchestration, validation, integrity protection, execution logging, automated run summarization, and Docker Compose integration are maintained in the `main` branch.
+The recorded experiments demonstrate successful generation from scratch, repair of an existing faulty implementation, and recovery from an intentionally injected execution failure.
+
+The project emphasizes functional correctness, traceability, controlled execution, and experimental evaluation rather than relying solely on language model output.
 
 ---
 
+## Author
+
+**Reyhaneh Mohammadi**
+
+M.Sc. Student in Artificial Intelligence
+
+Institute for Advanced Studies in Basic Sciences (IASBS)
+
+Multi-Agent Systems Course Project
