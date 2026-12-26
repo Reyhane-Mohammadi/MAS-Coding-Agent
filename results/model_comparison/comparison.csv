@@ -1,0 +1,3 @@
+model,model_size_mb,detections,unique_classes,average_confidence_percent,average_prediction_sec,std_prediction_sec
+yolov8n.pt,6.25,14,4,59.94,0.0412,0.0018
+yolov8s.pt,21.54,19,4,59.16,0.1012,0.0082
